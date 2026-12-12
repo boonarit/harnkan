@@ -47,12 +47,24 @@ function settlementRow(s) {
     <span class="dot bg${payerSlot(s.from)}" aria-hidden="true"></span>
     <span class="main"><span class="title">${name(s.from)} โอนให้ ${name(s.to)}</span><span class="meta">${tag}</span></span>
     <span class="amt">${baht(s.amount)}</span>
+    ${s.slip_id && me.has_loans ? `<button type="button" class="secondary small" data-loan-slip="${s.slip_id}">เป็นค่าผ่อน</button>` : ''}
     <button type="button" class="danger small" data-del-settlement="${s.id}" aria-label="ลบ ${tag} ${baht(s.amount)}">ลบ</button></div></li>`
 }
 
 /** กดลบการโอน (ถามยืนยัน) · ใช้ทั้งหน้าวันนี้และประวัติ */
 function onSettlementDelete(root, after) {
   root.addEventListener('click', async (ev) => {
+    const ls = /** @type {HTMLElement | null} */ (/** @type {HTMLElement} */ (ev.target).closest('[data-loan-slip]'))
+    if (ls) {
+      try {
+        await api.loanSlip(Number(ls.dataset.loanSlip))
+        toast('ย้ายเป็นค่าผ่อนแล้ว')
+        await after()
+      } catch (e) {
+        showError(/** @type {Error} */ (e).message)
+      }
+      return
+    }
     const b = /** @type {HTMLElement} */ (ev.target).closest('[data-del-settlement]')
     if (!b) return
     if (!confirm('ลบการโอนนี้? ยอดจะกลับไปเท่าก่อนบันทึก')) return
@@ -84,6 +96,7 @@ async function viewToday() {
     ${t.ignored_slips?.length ? `<h2>สลิปที่ไม่นับ</h2><ul class="list" data-testid="ignored">${t.ignored_slips.map((s) => `<li><div class="row">
       <span class="main"><span class="title">${esc(s.label)}</span><span class="meta">${name(s.member_id)}ส่ง · ไม่นับเข้ายอด</span></span>
       <span class="amt">${baht(s.amount)}</span><button type="button" class="secondary small" data-count="${s.id}">นับ</button>
+      ${me.has_loans ? `<button type="button" class="secondary small" data-loan-slip="${s.id}">ค่าผ่อน</button>` : ''}
       <button type="button" class="danger small" data-dismiss="${s.id}" aria-label="ลบสลิป ${baht(s.amount)}">ลบ</button></div></li>`).join('')}</ul>` : ''}
     <a class="btn fab" href="#/add">＋ เพิ่มรายการ</a>`
   onSettlementDelete($app(), route) // route() สร้าง #app ใหม่ กัน listener ซ้อน
@@ -536,13 +549,29 @@ async function viewInstallment(id, n) {
   const it = l.items[n - 1]
   if (!it) return void ($app().innerHTML = '<h1>ไม่พบงวดนี้</h1>')
   const pays = l.payments.filter((p) => it.pays.includes(p.id))
+  const slips = (await api.today()).ignored_slips ?? []
   $app().innerHTML = `<h1>${esc(l.title)} · งวด ${n}/${l.count}</h1>
     <section class="hero"><div class="label">ครบ ${thaiDate(it.due)}</div><div class="big">${baht(it.amount)}</div><div class="who" data-testid="installment-status">${itemNote(it)}</div></section>
     <h2>ค่าผ่อนที่นับเข้างวดนี้</h2>
     ${pays.length ? `<ul class="list">${pays.map((p) => `<li><div class="row"><span class="main"><span class="title">${{ slip: 'สลิป', manual: 'ไม่มีสลิป', prior: 'จ่ายก่อนเริ่มติดตาม' }[p.source]}</span>
-      <span class="meta">${thaiDate(p.paid_at.slice(0, 10))} · ${name(p.created_by)}บันทึก</span></span><span class="amt">${baht(p.amount)}</span></div>
+      <span class="meta">${thaiDate(p.paid_at.slice(0, 10))} · ${name(p.created_by)}บันทึก</span></span><span class="amt">${baht(p.amount)}</span>${p.slip_id && p.status === 'active' ? `<button type="button" class="secondary small" data-unloan="${p.slip_id}">เป็นเคลียร์ยอด</button>` : ''}</div>
       ${p.slip_id ? `<div data-slip="${p.slip_id}"></div>` : ''}</li>`).join('')}</ul>` : '<p class="muted">ยังไม่มี · โอนแล้วส่งสลิปในกลุ่ม LINE</p>'}
+    ${l.status === 'active' && slips.length ? `<h2>แนบสลิปที่ไม่นับ</h2><ul class="list">${slips.map((x) => `<li><div class="row"><span class="main"><span class="title">${esc(x.label)}</span>
+      <span class="meta">${name(x.member_id)}ส่ง · ${thaiDate(x.created_at.slice(0, 10))}</span></span><span class="amt">${baht(x.amount)}</span>
+      <button type="button" class="secondary small" data-attach="${x.id}">ใช้เป็นค่าผ่อน</button></div></li>`).join('')}</ul>` : ''}
     <a class="btn secondary" href="#/loans/${l.id}">‹ ตารางผ่อน</a>`
+  $app().addEventListener('click', async (ev) => {
+    const b = /** @type {HTMLElement | null} */ (/** @type {HTMLElement} */ (ev.target).closest('[data-attach],[data-unloan]'))
+    if (!b) return
+    try {
+      if (b.dataset.attach) await api.loanSlip(Number(b.dataset.attach))
+      else await api.unloanSlip(Number(b.dataset.unloan))
+      toast('บันทึกแล้ว')
+      await route()
+    } catch (e) {
+      showError(/** @type {Error} */ (e).message)
+    }
+  })
   for (const el of $app().querySelectorAll('[data-slip]')) {
     const url = await api.slipImage(Number(/** @type {HTMLElement} */ (el).dataset.slip))
     if (url) el.innerHTML = `<img class="slip-img" alt="รูปสลิปค่าผ่อน" src="${url}">`

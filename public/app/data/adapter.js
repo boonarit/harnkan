@@ -100,6 +100,10 @@ export class ApiAdapter {
   confirmLoanPayment(id, pid) { return this.call('POST', `/loans/${id}/payments/${pid}/confirm`) }
   /** @param {number} id @param {number} pid */
   deleteLoanPayment(id, pid) { return this.call('DELETE', `/loans/${id}/payments/${pid}`) }
+  /** สลิปเดิม → ค่าผ่อน @param {number} slipId */
+  loanSlip(slipId) { return this.call('POST', `/slips/${slipId}/loan`) }
+  /** ค่าผ่อนจากสลิป → เคลียร์ยอด @param {number} slipId */
+  unloanSlip(slipId) { return this.call('POST', `/slips/${slipId}/unloan`) }
   /** @returns {Promise<string | null>} object URL ของรูป QR */
   async settleQr() {
     try { return URL.createObjectURL(await this.call('GET', '/settle/qr.png', undefined, true)) } catch { return null }
@@ -383,6 +387,10 @@ export class LocalAdapter {
   }
   /** @param {number} id @param {number} _pid */
   async confirmLoanPayment(id, _pid) { return this.loan(id) }
+  /** @param {number} _id */
+  async loanSlip(_id) { throw new ApiError(404, 'เดโมไม่มีสลิป') }
+  /** @param {number} _id */
+  async unloanSlip(_id) { throw new ApiError(404, 'เดโมไม่มีสลิป') }
   /** @param {number} id @param {number} pid */
   async deleteLoanPayment(id, pid) {
     const { s, l } = this.findLoan(id)

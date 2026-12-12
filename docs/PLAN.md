@@ -218,8 +218,8 @@ report เต็มอยู่ใน vault `claude_ai/projects/harnkan/reports/
 | B18 | ✅ เสร็จ | `305c630` |
 | B19 | ✅ เสร็จ | `6ae783e` `85e8e2c` |
 | B21 | ✅ เสร็จ | `336e14b` |
-| B22 | ✅ เสร็จ | (ดู CHANGELOG) |
-| B23 | ยังไม่ทำ | |
+| B22 | ✅ เสร็จ | `2cee49f` |
+| B23 | ✅ เสร็จ | (ดู CHANGELOG) |
 | B24 | ยังไม่ทำ | |
 
 ครบ B01–B14 ในโหมด fake · เทสต์ 98 ตัวเขียวบน Node 26 (M1) และ Node 22 · `npm run check` ผ่าน · ไม่มีเรื่องติดที่ต้องจด QUESTIONS.md

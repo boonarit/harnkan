@@ -180,6 +180,14 @@ export async function handleApi(ctx: Ctx, req: IncomingMessage, res: ServerRespo
     fixSlip(ctx, a, s, 'count', a.member.id)
     return send(res, 200, { net: repo.ledger(a.couple.id, today).net }), true
   }
+  // B23: ย้ายสลิปเดิม เคลียร์ยอด ↔ ค่าผ่อน (รวมสลิปที่ไม่นับ/รอเลือก) · audit อยู่ใน repo
+  if (M === 'POST' && (m = p.match(/^\/api\/slips\/(\d{1,12})\/(loan|unloan)$/))) {
+    const s = repo.slip(Number(m[1]))
+    if (!s || s.couple_id !== a.couple.id || !s.amount_satang || s.ignored === 2) throw new HttpError(404, 'ไม่พบสลิป')
+    const [msg] = fixSlip(ctx, a, s, m[2] as 'loan' | 'unloan', a.member.id)
+    if (msg.type === 'text') throw new HttpError(409, String(msg.text)) // สำเร็จ = การ์ด · ไม่สำเร็จ = ข้อความบอกเหตุผล
+    return send(res, 200, { net: repo.ledger(a.couple.id, today).net }), true
+  }
   if (M === 'POST' && (m = p.match(/^\/api\/slips\/(\d{1,12})\/dismiss$/))) {
     const s = repo.slip(Number(m[1]))
     if (!s || s.couple_id !== a.couple.id || s.ignored !== 1) throw new HttpError(404, 'ไม่พบสลิปที่ไม่นับ')
