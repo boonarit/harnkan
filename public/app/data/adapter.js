@@ -7,10 +7,10 @@
 //        deleteExpense(id) · saveSettings(patch) · settleQr() · slipImage(id)
 //        deleteSettlement(id) · closeBalance() · countSlip(id) · dismissSlip(id) · wipeInfo() · wipeAll(confirm)
 //        loans() · loan(id) · createLoan(body) · loanAction(id, confirm|reject|cancel|forgive) · addLoanPayment(id, body)
-//        confirmLoanPayment(id, pid) · deleteLoanPayment(id, pid)
+//        confirmLoanPayment(id, pid) · deleteLoanPayment(id, pid) · setLoanRemind(id, on) · loanQr(id)
 import { dailyNet } from '#domain/balance.js'
 import { effect, splitShares, treaterOf } from '#domain/split.js'
-import { businessDay } from '#domain/time.js'
+import { addDays, businessDay } from '#domain/time.js'
 import { validateName } from '#domain/name.js'
 import { bangkokDate } from '#domain/time.js'
 import { dueIso, loanJson } from '#domain/loan.js'
@@ -92,8 +92,14 @@ export class ApiAdapter {
   loan(id) { return this.call('GET', `/loans/${id}`) }
   /** @param {object} body */
   createLoan(body) { return this.call('POST', '/loans', body) }
-  /** @param {number} id @param {'confirm' | 'reject' | 'cancel' | 'forgive'} op */
+  /** @param {number} id @param {'confirm' | 'reject' | 'cancel' | 'forgive' | 'snooze'} op */
   loanAction(id, op) { return this.call('POST', `/loans/${id}/${op}`) }
+  /** @param {number} id @param {boolean} on */
+  setLoanRemind(id, on) { return this.call('PATCH', `/loans/${id}`, { remind: on }) }
+  /** @param {number} id */
+  async loanQr(id) {
+    try { return URL.createObjectURL(await this.call('GET', `/loans/${id}/qr.png`, undefined, true)) } catch { return null }
+  }
   /** @param {number} id @param {object} body */
   addLoanPayment(id, body) { return this.call('POST', `/loans/${id}/payments`, body) }
   /** @param {number} id @param {number} pid */
@@ -357,17 +363,27 @@ export class LocalAdapter {
     this.save(s)
     return { loan: this.loanOut(s, l), message: 'สร้างแล้ว (เดโม: กดยืนยันแทนอีกฝ่ายได้)' }
   }
-  /** @param {number} id @param {'confirm' | 'reject' | 'cancel' | 'forgive'} op */
+  /** @param {number} id @param {'confirm' | 'reject' | 'cancel' | 'forgive' | 'snooze'} op */
   async loanAction(id, op) {
     const { s, l } = this.findLoan(id)
     const at = new Date(this.now()).toISOString()
-    if (op === 'confirm' && l.status === 'draft') Object.assign(l, { status: 'active', confirmed_at: at })
+    if (op === 'snooze' && l.status === 'active') l.snooze_until = addDays(bangkokDate(this.now()), 7)
+    else if (op === 'confirm' && l.status === 'draft') Object.assign(l, { status: 'active', confirmed_at: at })
     else if (op === 'reject' || op === 'cancel') Object.assign(l, { status: 'cancelled', cancelled_at: at })
     else if (op === 'forgive' && l.status === 'active') Object.assign(l, { status: 'closed', closed_at: at, forgiven_at: at })
     this.syncLoan(s, l)
     this.save(s)
     return { loan: this.loanOut(s, l) }
   }
+  /** @param {number} id @param {boolean} on */
+  async setLoanRemind(id, on) {
+    const { s, l } = this.findLoan(id)
+    l.remind = on ? 1 : 0
+    this.save(s)
+    return { loan: this.loanOut(s, l) }
+  }
+  /** @param {number} _id */
+  async loanQr(_id) { return null }
   /** @param {any} s @param {any} l */
   syncLoan(s, l) {
     const v = this.loanOut(s, l)

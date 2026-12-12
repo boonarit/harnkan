@@ -492,6 +492,7 @@ async function viewLoan(id) {
   const { loan: l } = await api.loan(id)
   const lender = me.me === l.lender
   const pending = l.payments.filter((p) => p.status === 'pending')
+  const qr = l.status === 'active' ? await api.loanQr(l.id) : null
   $app().innerHTML = `<h1>${esc(l.title)}</h1>
     <section class="hero" aria-label="ยอดคงเหลือ">
       <div class="label">${name(l.lender)} ให้ ${name(l.borrower)} ยืม ${baht(l.principal)} · ${LOAN_STATUS[l.status]}${l.forgiven ? ' (ยกหนี้)' : ''}</div>
@@ -503,6 +504,8 @@ async function viewLoan(id) {
       : '<div class="actions"><button type="button" data-loan="confirm">ยืนยัน</button><button type="button" class="secondary" data-loan="reject">ไม่ถูกต้อง</button></div>') : ''}
     ${pending.length ? `<h2>รอยืนยัน</h2><ul class="list">${pending.map((p) => `<li><div class="row"><span class="main"><span class="title">ค่าผ่อนไม่มีสลิป</span><span class="meta">${name(p.created_by)}บันทึก · ${thaiDate(p.paid_at.slice(0, 10))}</span></span>
       <span class="amt">${baht(p.amount)}</span>${lender ? `<button type="button" class="secondary small" data-pay-ok="${p.id}">ยืนยัน</button>` : ''}</div></li>`).join('')}</ul>` : ''}
+    ${qr ? `<h2>QR โอนค่างวด</h2><img class="qr" src="${qr}" alt="QR พร้อมเพย์ค่างวด"><div class="actions"><a class="btn secondary" href="${qr}" download="harnkan-loan-qr.png">บันทึกรูป QR</a></div>
+      <p class="help">โอนแล้วส่งสลิปในกลุ่ม LINE บอทจะนับเป็นค่าผ่อนให้</p>` : ''}
     <h2>ตารางผ่อน</h2>
     <ul class="list" data-testid="installments">${l.items.map((it) => `<li><a class="row" href="#/loans/${l.id}/${it.n}">
       <span class="main"><span class="title">งวด ${it.n} · ${thaiDate(it.due)}</span><span class="meta">${itemNote(it)}</span></span>
@@ -511,16 +514,19 @@ async function viewLoan(id) {
     <form id="loan-pay" class="actions"><input id="pay-amount" aria-label="ยอดค่าผ่อน (บาท)" inputmode="decimal" value="${(l.next?.missing ?? l.installment) / 100}">
       <button type="submit" class="secondary">บันทึก</button></form>
     <p class="help">${lender ? 'นับทันที' : 'รอผู้ให้ยืมยืนยันก่อนนับ'} · มีสลิปให้ส่งในกลุ่ม LINE บอทจะจับคู่ให้</p>` : ''}
-    ${lender && (l.status === 'active' || l.status === 'draft') ? `<section class="danger-zone"><h2>ผู้ให้ยืม</h2><div class="actions">
-      ${l.status === 'active' ? '<button type="button" class="secondary" data-loan="forgive">ยกหนี้ที่เหลือ</button>' : ''}
+    ${lender && (l.status === 'active' || l.status === 'draft') ? `<section class="danger-zone"><h2>ผู้ให้ยืม</h2>${l.status === 'active' ? `<p class="help" data-testid="loan-remind">เตือนในกลุ่ม: ${l.remind ? `เปิด (1 วันก่อนครบ · เลย 2 และ 7 วัน)${l.snooze_until ? ` · เลื่อนถึง ${thaiDate(l.snooze_until)}` : ''}` : 'ปิด'}</p>` : ''}<div class="actions">
+      ${l.status === 'active' ? `<button type="button" class="secondary" data-loan="snooze">เลื่อนเตือน 7 วัน</button>
+      <button type="button" class="secondary" data-remind="${l.remind ? 'off' : 'on'}">${l.remind ? 'ปิดเตือนในกลุ่ม' : 'เปิดเตือนในกลุ่ม'}</button>
+      <button type="button" class="secondary" data-loan="forgive">ยกหนี้ที่เหลือ</button>` : ''}
       <button type="button" class="danger" data-loan="cancel">ยกเลิกรายการผ่อน</button></div></section>` : ''}`
   $app().addEventListener('click', async (ev) => {
-    const b = /** @type {HTMLElement | null} */ (/** @type {HTMLElement} */ (ev.target).closest('[data-loan],[data-pay-ok]'))
+    const b = /** @type {HTMLElement | null} */ (/** @type {HTMLElement} */ (ev.target).closest('[data-loan],[data-pay-ok],[data-remind]'))
     if (!b) return
     try {
       if (b.dataset.payOk) await api.confirmLoanPayment(l.id, Number(b.dataset.payOk))
+      else if (b.dataset.remind) await api.setLoanRemind(l.id, b.dataset.remind === 'on')
       else {
-        const op = /** @type {'confirm' | 'reject' | 'cancel' | 'forgive'} */ (b.dataset.loan)
+        const op = /** @type {'confirm' | 'reject' | 'cancel' | 'forgive' | 'snooze'} */ (b.dataset.loan)
         if ((op === 'cancel' || op === 'forgive') && !confirm(op === 'cancel' ? 'ยกเลิกรายการผ่อนนี้? จะหยุดเตือนและไม่จับคู่สลิป' : `ยกหนี้ที่เหลือ ${baht(l.remaining)}?`)) return
         await api.loanAction(l.id, op)
       }

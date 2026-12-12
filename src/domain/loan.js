@@ -86,7 +86,7 @@ export function loanJson(l, payments, today) {
   return {
     id: l.id, title: l.title, lender: l.lender, borrower: l.borrower, principal: l.principal_satang, installment: l.installment_satang,
     count: l.count, first_due: l.first_due, status: l.status, created_by: l.created_by, created_at: l.created_at,
-    confirmed_at: l.confirmed_at, closed_at: l.closed_at, cancelled_at: l.cancelled_at, forgiven: !!l.forgiven_at, remind: !!l.remind,
+    confirmed_at: l.confirmed_at, closed_at: l.closed_at, cancelled_at: l.cancelled_at, forgiven: !!l.forgiven_at, remind: !!l.remind, snooze_until: l.snooze_until ?? null,
     total: st.total, paid: st.paid, remaining: st.remaining, overpaid: st.overpaid, paid_count: st.paid_count, next: st.next, items: st.items,
     payments: payments.map((p) => ({ id: p.id, amount: p.amount_satang, paid_at: p.paid_at, source: p.source, status: p.status, slip_id: p.slip_id, created_by: p.created_by })),
   }

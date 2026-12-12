@@ -2,7 +2,9 @@
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import type { Ctx } from '../app.ts'
 import { HttpError, send } from '../http.ts'
-import { answerLoan, createLoan, endLoan, loanView, manualPayment, visibleLoans, type LoanResult } from '../loan.ts'
+import QRCode from 'qrcode'
+import { answerLoan, createLoan, endLoan, loanQrAmount, loanView, manualPayment, remindLoan, visibleLoans, type LoanResult } from '../loan.ts'
+import { promptpayPayload } from '../promptpay/qr.ts'
 import { amount, bad, isInt, jsonBody, text, type Auth } from './routes.ts'
 
 const DATE = /^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/
@@ -46,6 +48,24 @@ export async function handleLoanApi(ctx: Ctx, a: Auth, req: IncomingMessage, res
   if ((m = p.match(/^\/api\/loans\/(\d{1,12})$/)) && M === 'GET') {
     const l = ownLoan(ctx, a, m[1])
     return send(res, 200, { loan: loanView(ctx, l) }), true
+  }
+  if ((m = p.match(/^\/api\/loans\/(\d{1,12})$/)) && M === 'PATCH') {
+    const l = ownLoan(ctx, a, m[1])
+    const b = await jsonBody(req)
+    if (typeof b.remind !== 'boolean') throw bad('remind ต้องเป็น true/false')
+    return done(ctx, res, remindLoan(ctx, a, l.id, { remind: b.remind }))
+  }
+  if ((m = p.match(/^\/api\/loans\/(\d{1,12})\/snooze$/)) && M === 'POST') {
+    return done(ctx, res, remindLoan(ctx, a, ownLoan(ctx, a, m[1]).id, { snooze: true }))
+  }
+  // QR สร้างสดทุกครั้ง (ไม่เก็บไฟล์) · เข้าพร้อมเพย์ของผู้ให้ยืม
+  if ((m = p.match(/^\/api\/loans\/(\d{1,12})\/qr\.png$/)) && M === 'GET') {
+    const l = ownLoan(ctx, a, m[1])
+    const to = a.members.find((x) => x.id === l.lender)
+    const amt = l.status === 'active' ? loanQrAmount(ctx, l) : 0
+    if (!to?.promptpay_id || amt <= 0) throw new HttpError(404, 'ไม่มียอดค้างหรือผู้ให้ยืมยังไม่ได้ตั้งพร้อมเพย์')
+    const png = await QRCode.toBuffer(promptpayPayload(to.promptpay_id, amt), { width: 480, margin: 2 })
+    return send(res, 200, png, { 'content-type': 'image/png', 'cache-control': 'no-store' }), true
   }
   if ((m = p.match(/^\/api\/loans\/(\d{1,12})\/(confirm|reject|cancel|forgive)$/)) && M === 'POST') {
     const l = ownLoan(ctx, a, m[1])

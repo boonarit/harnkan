@@ -5,6 +5,7 @@ import { addDays, bangkokDate, businessDay, summaryDay } from '../domain/time.js
 import { appUrl, summaryCard, thaiDate } from '../line/flex.ts'
 import { makeQrPng } from '../promptpay/qr.ts'
 import { log } from '../log.ts'
+import { runLoanReminders } from './loanReminders.ts'
 
 export type SummaryResult = { coupleId: number; date: string; action: 'zero' | 'carry' | 'request' | 'skip'; pushed: boolean }
 
@@ -82,10 +83,27 @@ export async function runSummary(ctx: Ctx): Promise<SummaryResult[]> {
   return out
 }
 
+/** รอบ job:summary: สรุปยอด + เตือนค่างวด (B24) · แต่ละงาน try/catch ของตัวเอง ล้มอันหนึ่งไม่ทำให้อีกอันไม่รัน */
+export async function runJobs(ctx: Ctx) {
+  let summary: SummaryResult[] | null = null
+  let loans: { sent: number } | null = null
+  try {
+    summary = await runSummary(ctx)
+  } catch (e) {
+    log.error('summary_job_error', { message: (e as Error).message })
+  }
+  try {
+    loans = await runLoanReminders(ctx)
+  } catch (e) {
+    log.error('loan_reminder_job_error', { message: (e as Error).message })
+  }
+  return { summary, loans }
+}
+
 if (process.argv[1]?.endsWith('summary.ts')) {
   const { bootstrap } = await import('../app.ts')
   const ctx = bootstrap()
-  const res = await runSummary(ctx)
-  log.info('summary_done', { results: res })
-  console.log(JSON.stringify({ job: 'summary', results: res }))
+  const res = await runJobs(ctx)
+  log.info('summary_done', { results: res.summary, loans: res.loans })
+  console.log(JSON.stringify({ job: 'summary', results: res.summary, loans: res.loans }))
 }

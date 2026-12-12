@@ -3,7 +3,7 @@ import type { Ctx } from './app.ts'
 import type { Couple, Loan, Member } from './db/repo.ts'
 import { dueIso, loanJson, loanVisible } from './domain/loan.js'
 import { formatBaht } from './domain/money.js'
-import { bangkokDate } from './domain/time.js'
+import { addDays, bangkokDate } from './domain/time.js'
 import type { Message } from './line/client.ts'
 import { appButton, appUrl, thaiDate } from './line/flex.ts'
 import type { LineEvent } from './line/router.ts'
@@ -143,11 +143,33 @@ export function loanStatusMessage(ctx: Ctx, who: Who): Message {
   }
 }
 
-/** postback loan:<id>:ok|no · คืน true ถ้าจัดการแล้ว */
+/** B24: เลื่อนเตือน 7 วัน / เปิด-ปิดเตือน · ผู้ให้ยืมเท่านั้น (คนผ่อนปิดเตือนตัวเองไม่ได้) */
+export const SNOOZE_DAYS = 7
+export function remindLoan(ctx: Ctx, who: Who, loanId: number, patch: { snooze: true } | { remind: boolean }): LoanResult {
+  const l = ctx.repo.loan(loanId)
+  if (!l || l.couple_id !== who.couple.id) return { ok: false, status: 404, text: 'ไม่พบรายการผ่อนนี้' }
+  if (who.member.id !== l.lender) return { ok: false, status: 403, text: 'ผู้ให้ยืมเท่านั้นที่เลื่อนหรือปิดการเตือนได้' }
+  if (l.status !== 'active') return { ok: false, status: 409, text: 'ตั้งการเตือนได้เฉพาะรายการที่กำลังผ่อน' }
+  if ('snooze' in patch) {
+    const until = addDays(loanToday(ctx), SNOOZE_DAYS)
+    return { ok: true, loan: ctx.repo.updateLoan(l.id, { snooze_until: until }, who.member.id, 'snooze'), text: `เลื่อนเตือนถึง ${thaiDate(until)} แล้ว` }
+  }
+  return { ok: true, loan: ctx.repo.updateLoan(l.id, { remind: patch.remind ? 1 : 0 }, who.member.id, 'remind'), text: patch.remind ? 'เปิดเตือนแล้ว' : 'ปิดเตือนแล้ว' }
+}
+
+/** ยอดของ QR โอนค่างวด: งวดที่เลยกำหนดยังไม่ครบรวมกัน · ไม่มีค้าง = งวดถัดไปที่ยังขาด */
+export function loanQrAmount(ctx: Ctx, l: Loan) {
+  const v = loanView(ctx, l)
+  const today = loanToday(ctx)
+  const late = v.items.filter((i) => i.status !== 'paid' && i.due <= today).reduce((s, i) => s + i.missing, 0)
+  return late || (v.next?.missing ?? 0)
+}
+
+/** postback loan:<id>:ok|no|snooze · คืน true ถ้าจัดการแล้ว */
 export async function onLoanPostback(ctx: Ctx, ev: LineEvent, who: Who, data: string) {
-  const m = data.match(/^loan:(\d{1,12}):(ok|no)$/)
+  const m = data.match(/^loan:(\d{1,12}):(ok|no|snooze)$/)
   if (!m) return false
-  const r = answerLoan(ctx, who, Number(m[1]), m[2] === 'ok')
+  const r = m[2] === 'snooze' ? remindLoan(ctx, who, Number(m[1]), { snooze: true }) : answerLoan(ctx, who, Number(m[1]), m[2] === 'ok')
   if (ev.replyToken) await ctx.line.reply(ev.replyToken, [{ type: 'text', text: r.text }])
   return true
 }
