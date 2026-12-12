@@ -356,6 +356,9 @@ async function viewSettings() {
       <p class="help" id="dup_window_minutes-help">0 = ไม่เตือน · บันทึกตามปกติ แค่ต่อท้ายการ์ดให้รู้</p>
       <div class="actions"><button type="submit">บันทึกการตั้งค่า</button></div>
     </form>
+    <h2>ผ่อน</h2>
+    <p class="muted">ติดตามการยืมเงินที่ผ่อนคืนเป็นงวด · แยกจากยอดหารกันรายวัน</p>
+    <a class="btn secondary" href="${me.has_loans ? '#/loans' : '#/loans/new'}">${me.has_loans ? 'ดูรายการผ่อน' : '+ เพิ่มรายการผ่อน'}</a>
     <section class="danger-zone" aria-labelledby="danger-h">
       <h2 id="danger-h">โซนอันตราย</h2>
       <p>ลบข้อมูลทั้งหมดของกลุ่มนี้: รายการ การโอน สลิป รูป และประวัติ · ระบบสำรอง DB ก่อนลบ แต่ในแอป<b>ย้อนกลับไม่ได้</b></p>
@@ -407,11 +410,151 @@ async function viewSettings() {
   })
 }
 
+// ---------- หน้า: ผ่อน (B22) ----------
+const LOAN_STATUS = { draft: 'รอยืนยัน', active: 'กำลังผ่อน', closed: 'ปิดแล้ว', cancelled: 'ยกเลิก' }
+const ITEM_STATUS = { paid: 'จ่ายแล้ว', partial: 'ยังไม่ครบ', due: 'งวดนี้', late: 'เลยกำหนด', upcoming: 'ยังไม่ถึง' }
+const itemNote = (it) => it.status === 'paid' ? `จ่าย ${thaiDate(it.paid_on)}` : it.status === 'partial' ? `ขาดอีก ${baht(it.missing)}` : ITEM_STATUS[it.status]
+
+async function viewLoans() {
+  const { loans } = await api.loans()
+  $app().innerHTML = `<h1>ผ่อน</h1>
+    ${loans.length ? `<ul class="list" data-testid="loans">${loans.map((l) => `<li><a class="row" href="#/loans/${l.id}">
+      <span class="main"><span class="title">${esc(l.title)}</span><span class="meta">${name(l.lender)} ให้ ${name(l.borrower)} ยืม · ${LOAN_STATUS[l.status]} · ${l.paid_count}/${l.count} งวด</span></span>
+      <span class="amt">${baht(l.remaining)}</span></a></li>`).join('')}</ul>` : '<p class="muted">ยังไม่มีรายการผ่อน</p>'}
+    <a class="btn fab" href="#/loans/new">＋ เพิ่มรายการผ่อน</a>`
+}
+
+function viewLoanForm() {
+  const [m0, m1] = me.members
+  const due = me.today
+  $app().innerHTML = `<h1>เพิ่มรายการผ่อน</h1>
+    <form id="loan-form">
+      <label for="title">ชื่อรายการ</label><input id="title" maxlength="40" value="ยืมเงิน">
+      <label>ใครให้ยืม</label>
+      <div class="chips" role="group" aria-label="ใครให้ยืม">
+        <button type="button" class="chip p0" data-lender="${m0.id}" aria-pressed="true">${esc(m0.display_name)}</button>
+        <button type="button" class="chip p1" data-lender="${m1.id}" aria-pressed="false">${esc(m1.display_name)}</button>
+      </div>
+      <label for="principal">เงินต้น (บาท)</label><input id="principal" inputmode="decimal" placeholder="เช่น 12000">
+      <label for="installment">ผ่อนงวดละ (บาท)</label><input id="installment" inputmode="decimal" placeholder="เช่น 2100">
+      <label for="count">จำนวนงวด</label><input id="count" inputmode="numeric" value="6">
+      <label for="first_due">งวดแรกครบวันที่</label><input id="first_due" type="date" value="${esc(due)}" aria-describedby="first_due-help">
+      <p class="help" id="first_due-help">ครบทุกเดือนวันที่เดียวกัน (วันที่ 29–31 ในเดือนที่สั้นกว่า = วันสุดท้ายของเดือน)</p>
+      <label for="prior_count">จ่ายไปแล้วกี่งวด</label><input id="prior_count" inputmode="numeric" value="0">
+      <p class="preview" data-testid="loan-preview" aria-live="polite"></p>
+      <p class="help">อีกฝ่ายต้องกด "ยืนยัน" ในกลุ่ม LINE ก่อน ถึงจะเริ่มเตือนและจับคู่สลิป</p>
+      <div class="actions"><button type="submit">สร้างและส่งให้ยืนยัน</button></div>
+    </form>`
+  let lender = m0.id
+  const v = (id) => /** @type {HTMLInputElement} */ ($app().querySelector(`#${id}`)).value.trim()
+  const render = () => {
+    $app().querySelectorAll('[data-lender]').forEach((b) => b.setAttribute('aria-pressed', String(Number(/** @type {HTMLElement} */ (b).dataset.lender) === lender)))
+    const inst = parseAmount(v('installment') || '0') ?? 0
+    const n = Number(v('count')) || 0
+    const out = /** @type {HTMLElement} */ ($app().querySelector('[data-testid=loan-preview]'))
+    const nm = (id) => me.members.find((m) => m.id === id)?.display_name ?? '?'
+    out.textContent = inst && n ? `${nm(lender)} ให้ ${nm(me.members.find((m) => m.id !== lender).id)} ยืม · ผ่อน ${n} × ${baht(inst)} · รวม ${baht(inst * n)}` : ''
+  }
+  $app().addEventListener('input', render)
+  $app().addEventListener('click', (ev) => {
+    const b = /** @type {HTMLElement} */ (ev.target).closest('[data-lender]')
+    if (b) (lender = Number(/** @type {HTMLElement} */ (b).dataset.lender)), render()
+  })
+  $app().querySelector('#loan-form')?.addEventListener('submit', async (ev) => {
+    ev.preventDefault()
+    try {
+      const r = await api.createLoan({ title: v('title') || 'ยืมเงิน', lender, principal: parseAmount(v('principal')) ?? -1, installment: parseAmount(v('installment')) ?? -1, count: Number(v('count')), first_due: v('first_due'), prior_count: Number(v('prior_count')) || 0 })
+      toast(r.message ?? 'สร้างแล้ว')
+      me = await api.me()
+      location.hash = `#/loans/${r.loan.id}`
+    } catch (e) {
+      showError(/** @type {Error} */ (e).message)
+    }
+  })
+  render()
+}
+
+/** @param {number} id */
+async function viewLoan(id) {
+  const { loan: l } = await api.loan(id)
+  const lender = me.me === l.lender
+  const pending = l.payments.filter((p) => p.status === 'pending')
+  $app().innerHTML = `<h1>${esc(l.title)}</h1>
+    <section class="hero" aria-label="ยอดคงเหลือ">
+      <div class="label">${name(l.lender)} ให้ ${name(l.borrower)} ยืม ${baht(l.principal)} · ${LOAN_STATUS[l.status]}${l.forgiven ? ' (ยกหนี้)' : ''}</div>
+      <div class="big" data-testid="loan-remaining">${baht(l.remaining)}</div>
+      <div class="who">คงเหลือ · จ่ายแล้ว ${l.paid_count}/${l.count} งวด</div>
+      <div class="sub">ผ่อน ${l.count} × ${baht(l.installment)} · รวม ${baht(l.total)}${l.overpaid ? ` · จ่ายเกิน ${baht(l.overpaid)}` : ''}</div>
+    </section>
+    ${l.status === 'draft' ? (me.me === l.created_by ? `<p class="muted">รอ${name(me.members.find((m) => m.id !== l.created_by).id)}กดยืนยันในกลุ่ม LINE</p>`
+      : '<div class="actions"><button type="button" data-loan="confirm">ยืนยัน</button><button type="button" class="secondary" data-loan="reject">ไม่ถูกต้อง</button></div>') : ''}
+    ${pending.length ? `<h2>รอยืนยัน</h2><ul class="list">${pending.map((p) => `<li><div class="row"><span class="main"><span class="title">ค่าผ่อนไม่มีสลิป</span><span class="meta">${name(p.created_by)}บันทึก · ${thaiDate(p.paid_at.slice(0, 10))}</span></span>
+      <span class="amt">${baht(p.amount)}</span>${lender ? `<button type="button" class="secondary small" data-pay-ok="${p.id}">ยืนยัน</button>` : ''}</div></li>`).join('')}</ul>` : ''}
+    <h2>ตารางผ่อน</h2>
+    <ul class="list" data-testid="installments">${l.items.map((it) => `<li><a class="row" href="#/loans/${l.id}/${it.n}">
+      <span class="main"><span class="title">งวด ${it.n} · ${thaiDate(it.due)}</span><span class="meta">${itemNote(it)}</span></span>
+      <span class="amt">${baht(it.amount)}</span></a></li>`).join('')}</ul>
+    ${l.status === 'active' ? `<h2>บันทึกจ่าย (ไม่มีสลิป)</h2>
+    <form id="loan-pay" class="actions"><input id="pay-amount" aria-label="ยอดค่าผ่อน (บาท)" inputmode="decimal" value="${(l.next?.missing ?? l.installment) / 100}">
+      <button type="submit" class="secondary">บันทึก</button></form>
+    <p class="help">${lender ? 'นับทันที' : 'รอผู้ให้ยืมยืนยันก่อนนับ'} · มีสลิปให้ส่งในกลุ่ม LINE บอทจะจับคู่ให้</p>` : ''}
+    ${lender && (l.status === 'active' || l.status === 'draft') ? `<section class="danger-zone"><h2>ผู้ให้ยืม</h2><div class="actions">
+      ${l.status === 'active' ? '<button type="button" class="secondary" data-loan="forgive">ยกหนี้ที่เหลือ</button>' : ''}
+      <button type="button" class="danger" data-loan="cancel">ยกเลิกรายการผ่อน</button></div></section>` : ''}`
+  $app().addEventListener('click', async (ev) => {
+    const b = /** @type {HTMLElement | null} */ (/** @type {HTMLElement} */ (ev.target).closest('[data-loan],[data-pay-ok]'))
+    if (!b) return
+    try {
+      if (b.dataset.payOk) await api.confirmLoanPayment(l.id, Number(b.dataset.payOk))
+      else {
+        const op = /** @type {'confirm' | 'reject' | 'cancel' | 'forgive'} */ (b.dataset.loan)
+        if ((op === 'cancel' || op === 'forgive') && !confirm(op === 'cancel' ? 'ยกเลิกรายการผ่อนนี้? จะหยุดเตือนและไม่จับคู่สลิป' : `ยกหนี้ที่เหลือ ${baht(l.remaining)}?`)) return
+        await api.loanAction(l.id, op)
+      }
+      toast('บันทึกแล้ว')
+      await route()
+    } catch (e) {
+      showError(/** @type {Error} */ (e).message)
+    }
+  })
+  $app().querySelector('#loan-pay')?.addEventListener('submit', async (ev) => {
+    ev.preventDefault()
+    const amt = parseAmount(/** @type {HTMLInputElement} */ ($app().querySelector('#pay-amount')).value) ?? -1
+    try {
+      await api.addLoanPayment(l.id, { amount: amt })
+      toast('บันทึกแล้ว')
+      await route()
+    } catch (e) {
+      showError(/** @type {Error} */ (e).message)
+    }
+  })
+}
+
+/** @param {number} id @param {number} n */
+async function viewInstallment(id, n) {
+  const { loan: l } = await api.loan(id)
+  const it = l.items[n - 1]
+  if (!it) return void ($app().innerHTML = '<h1>ไม่พบงวดนี้</h1>')
+  const pays = l.payments.filter((p) => it.pays.includes(p.id))
+  $app().innerHTML = `<h1>${esc(l.title)} · งวด ${n}/${l.count}</h1>
+    <section class="hero"><div class="label">ครบ ${thaiDate(it.due)}</div><div class="big">${baht(it.amount)}</div><div class="who" data-testid="installment-status">${itemNote(it)}</div></section>
+    <h2>ค่าผ่อนที่นับเข้างวดนี้</h2>
+    ${pays.length ? `<ul class="list">${pays.map((p) => `<li><div class="row"><span class="main"><span class="title">${{ slip: 'สลิป', manual: 'ไม่มีสลิป', prior: 'จ่ายก่อนเริ่มติดตาม' }[p.source]}</span>
+      <span class="meta">${thaiDate(p.paid_at.slice(0, 10))} · ${name(p.created_by)}บันทึก</span></span><span class="amt">${baht(p.amount)}</span></div>
+      ${p.slip_id ? `<div data-slip="${p.slip_id}"></div>` : ''}</li>`).join('')}</ul>` : '<p class="muted">ยังไม่มี · โอนแล้วส่งสลิปในกลุ่ม LINE</p>'}
+    <a class="btn secondary" href="#/loans/${l.id}">‹ ตารางผ่อน</a>`
+  for (const el of $app().querySelectorAll('[data-slip]')) {
+    const url = await api.slipImage(Number(/** @type {HTMLElement} */ (el).dataset.slip))
+    if (url) el.innerHTML = `<img class="slip-img" alt="รูปสลิปค่าผ่อน" src="${url}">`
+  }
+}
+
 // ---------- router ----------
 async function route() {
   const h = location.hash.replace(/^#/, '') || '/'
   let m
-  const tab = h.startsWith('/history') ? 'history' : h.startsWith('/settle') ? 'settle' : h.startsWith('/settings') ? 'settings' : 'today'
+  const tab = h.startsWith('/history') ? 'history' : h.startsWith('/settle') ? 'settle' : h.startsWith('/settings') ? 'settings' : h.startsWith('/loans') ? 'loans' : 'today'
+  document.querySelectorAll('.tabs a[data-tab=loans]').forEach((a) => a.toggleAttribute('hidden', !me?.has_loans))
   document.querySelectorAll('.tabs a').forEach((a) => (/** @type {HTMLElement} */ (a).dataset.tab === tab ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current')))
   const fresh = $app().cloneNode(false) // ล้าง event listener ของหน้าก่อน
   $app().replaceWith(fresh)
@@ -422,6 +565,10 @@ async function route() {
     else if (h === '/settle') await viewSettle()
     else if ((m = h.match(/^\/history(?:\/(\d{4}-\d{2}))?(?:\/(\d{4}-\d{2}-\d{2}))?$/))) await viewHistory(m[1], m[2])
     else if (h === '/settings') await viewSettings()
+    else if (h === '/loans') await viewLoans()
+    else if (h === '/loans/new') viewLoanForm()
+    else if ((m = h.match(/^\/loans\/(\d+)$/))) await viewLoan(Number(m[1]))
+    else if ((m = h.match(/^\/loans\/(\d+)\/(\d+)$/))) await viewInstallment(Number(m[1]), Number(m[2]))
     else $app().innerHTML = '<h1>ไม่พบหน้านี้</h1><a href="#/">กลับหน้าแรก</a>'
     document.body.dataset.page = tab
   } catch (e) {

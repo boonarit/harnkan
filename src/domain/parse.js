@@ -4,12 +4,12 @@ import { parseAmount } from './money.js'
 /**
  * @typedef {{ kind: 'expense', merchant: string, amount: number, mode: 'treat' | 'half' | null, forName: string | null, treatName: string | null }} ExpenseIntent
  *   treatName: "<ชื่อ>เลี้ยง" หน้า/ท้ายข้อความ (ชื่อสมาชิก) · null + mode treat = "เลี้ยง" เฉยๆ = คนจ่ายเลี้ยง
- * @typedef {{ kind: 'command', command: 'summary' | 'undo' | 'help' | 'deleteAll' | 'setup' | 'app' }} CommandIntent
+ * @typedef {{ kind: 'command', command: 'summary' | 'undo' | 'help' | 'deleteAll' | 'setup' | 'app' | 'loan' }} CommandIntent
  * @typedef {{ kind: 'command', command: 'rename', name: string }} RenameIntent
  */
 
 // ---- คำที่ parser ใช้ (แหล่งเดียว: ตัวตรวจชื่อ domain/name.js ดึงจาก PARSER_WORDS) ----
-const COMMANDS = /** @type {const} */ ({ สรุป: 'summary', ยกเลิก: 'undo', ช่วยด้วย: 'help', ลบข้อมูลทั้งหมด: 'deleteAll', ตั้งค่า: 'setup', แอป: 'app' })
+const COMMANDS = /** @type {const} */ ({ สรุป: 'summary', ยกเลิก: 'undo', ช่วยด้วย: 'help', ลบข้อมูลทั้งหมด: 'deleteAll', ตั้งค่า: 'setup', แอป: 'app', ผ่อน: 'loan' })
 const RENAME = 'ตั้งชื่อ'
 const OWNER = 'ของ'
 const TREAT = 'เลี้ยง'

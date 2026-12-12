@@ -12,6 +12,7 @@ import { nudge, onboardCard } from './onboard.ts'
 import { dupNote } from './dup.ts'
 import { carrySummary } from './settle.ts'
 import { onWipePostback, startWipe } from './wipe.ts'
+import { loanStatusMessage, onLoanPostback } from './loan.ts'
 
 type Who = { couple: Couple; member: Member; members: Member[] }
 
@@ -23,7 +24,7 @@ export const HELP = [
   '• "ครีมกันแดดของบี 359" → ของอีกคนทั้งหมด',
   '• ส่งรูปสลิป/ใบเสร็จ → อ่านยอดให้',
   '• "สรุป" ดูยอดตอนนี้ · "ยกเลิก" ลบรายการล่าสุดของคุณ (รวมการโอน)',
-  '• "ตั้งค่า" ดูเช็กลิสต์ตั้งค่า · "แอป" เปิดแอป',
+  '• "ตั้งค่า" ดูเช็กลิสต์ตั้งค่า · "แอป" เปิดแอป · "ผ่อน" ดูรายการผ่อน',
   '• "ตั้งชื่อ ส้ม" เปลี่ยนชื่อที่บอทใช้เรียกคุณ',
   '• ทุกวันตามเวลาสรุป (ค่าเริ่ม 21:00 แก้ในแอป) สรุปยอดโอนเดียว + QR พร้อมเพย์',
 ].join('\n')
@@ -78,6 +79,7 @@ async function onText(ctx: Ctx, ev: LineEvent, who: Who) {
       return replyText(ctx, ev, `เปลี่ยนชื่อเป็น "${r.name}" แล้ว ✓`)
     }
     if (await needPartner(ctx, ev, who)) return
+    if (intent.command === 'loan') return void (ev.replyToken && (await ctx.line.reply(ev.replyToken, [loanStatusMessage(ctx, who)])))
     if (intent.command === 'summary') {
       const l = repo.ledger(who.couple.id, day)
       const extra = l.carriedIn ? `\nยอดยกมา ${formatBaht(l.carriedIn)}` : ''
@@ -114,6 +116,7 @@ async function onText(ctx: Ctx, ev: LineEvent, who: Who) {
 async function onPostback(ctx: Ctx, ev: LineEvent, who: Who) {
   const data = ev.postback?.data ?? ''
   if (await onSlipPostback(ctx, ev, who, data)) return
+  if (await onLoanPostback(ctx, ev, who, data)) return
   const wipe = onWipePostback(ctx, who.couple, who.member.id, data)
   if (wipe) return void (ev.replyToken && (await ctx.line.reply(ev.replyToken, wipe)))
   const carry = data.match(/^carry:(\d+)$/)

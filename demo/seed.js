@@ -1,6 +1,7 @@
 // @ts-check
 // ข้อมูลคู่สมมติ เอ & บี: วันตัวอย่าง (วันนี้) + ย้อนหลัง 3 สัปดาห์ (เคลียร์แล้ว) — กำหนดตายตัว ไม่สุ่ม
 import { addDays, businessDay } from '#domain/time.js'
+import { dueIso } from '#domain/loan.js'
 
 const HISTORY = [
   ['กาแฟ', 9000], ['ข้าวมันไก่', 12000], ['Grab', 18500], ['ชานม', 11000], ['ข้าวเย็น', 32000], ['7-Eleven', 8900],
@@ -34,7 +35,13 @@ export function demoSeed(now = Date.now()) {
   add(today, '18:45', 1, '7-Eleven', 12700, 'half', 'slip')
   add(today, '19:10', 1, 'ครีมกันแดด', 35900, 'theirs', 'slip')
   add(today, '20:00', 2, 'ข้าวเย็น', 42000, 'treat')
+  // หนี้ผ่อนสมมติ: เอ ให้ บี ยืม ฿12,000 ผ่อน 6 × ฿2,100 · จ่ายแล้ว 2 งวด
+  const firstDue = addDays(today, -50)
+  const loans = [{ id: ++seq, title: 'ยืมซ่อมรถ', lender: 1, borrower: 2, principal_satang: 1200000, installment_satang: 210000, count: 6, first_due: firstDue,
+    status: 'active', remind: 1, created_by: 1, created_at: `${addDays(firstDue, -7)}T10:00:00+07:00`, confirmed_at: `${addDays(firstDue, -7)}T10:05:00+07:00`, closed_at: null, cancelled_at: null, forgiven_at: null }]
+  const loan_payments = [1, 2].map((n) => ({ id: ++seq, loan_id: loans[0].id, slip_id: null, amount_satang: 210000, paid_at: dueIso(firstDue, n), source: 'manual', status: 'active', created_by: 2 }))
   return {
+    loans, loan_payments,
     members: [
       { id: 1, display_name: 'เอ', promptpay_id: '0800000001', bank_names: ['เอ สมมติ'] },
       { id: 2, display_name: 'บี', promptpay_id: '0800000002', bank_names: ['บี สมมติ'] },

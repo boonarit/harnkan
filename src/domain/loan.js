@@ -28,7 +28,7 @@ export function schedule(firstDue, count) {
  * @typedef {{ installment_satang: number, count: number, first_due: string }} LoanTerms
  * @typedef {{ amount_satang: number, paid_at: string, id?: number }} LoanPay
  * @typedef {{ n: number, due: string, amount: number, paid: number, missing: number,
- *   status: 'paid' | 'partial' | 'due' | 'late' | 'upcoming', paid_on: string | null }} Installment
+ *   status: 'paid' | 'partial' | 'due' | 'late' | 'upcoming', paid_on: string | null, pays: number[] }} Installment
  */
 
 /**
@@ -41,7 +41,7 @@ export function loanState(loan, payments, today) {
   const total = loan.installment_satang * loan.count
   const sorted = [...payments].sort((a, b) => a.paid_at.localeCompare(b.paid_at) || (a.id ?? 0) - (b.id ?? 0))
   /** @type {Installment[]} */
-  const items = dues.map((due, i) => ({ n: i + 1, due, amount: loan.installment_satang, paid: 0, missing: loan.installment_satang, status: 'upcoming', paid_on: null }))
+  const items = dues.map((due, i) => ({ n: i + 1, due, amount: loan.installment_satang, paid: 0, missing: loan.installment_satang, status: 'upcoming', paid_on: null, pays: [] }))
   let k = 0
   for (const p of sorted) {
     let left = p.amount_satang
@@ -50,6 +50,7 @@ export function loanState(loan, payments, today) {
       const take = Math.min(left, it.amount - it.paid)
       it.paid += take
       left -= take
+      if (take > 0 && p.id !== undefined) it.pays.push(p.id)
       if (it.paid === it.amount) {
         it.paid_on = bangkokDate(Date.parse(p.paid_at))
         k++
@@ -74,3 +75,25 @@ export function loanState(loan, payments, today) {
     overdue: items.filter((it) => it.status !== 'paid' && it.due <= today),
   }
 }
+
+/**
+ * JSON ของหนี้หนึ่งก้อน (รูปเดียวกันทั้ง /api/loans และเดโม) · payments: ทุกแถวที่ไม่ใช่ deleted (pending ไม่นับยอด)
+ * @param {any} l แถว loans @param {any[]} payments แถว loan_payments @param {string} today YYYY-MM-DD เวลาไทย
+ */
+export function loanJson(l, payments, today) {
+  const active = payments.filter((p) => p.status === 'active')
+  const st = loanState(l, active, today)
+  return {
+    id: l.id, title: l.title, lender: l.lender, borrower: l.borrower, principal: l.principal_satang, installment: l.installment_satang,
+    count: l.count, first_due: l.first_due, status: l.status, created_by: l.created_by, created_at: l.created_at,
+    confirmed_at: l.confirmed_at, closed_at: l.closed_at, cancelled_at: l.cancelled_at, forgiven: !!l.forgiven_at, remind: !!l.remind,
+    total: st.total, paid: st.paid, remaining: st.remaining, overpaid: st.overpaid, paid_count: st.paid_count, next: st.next, items: st.items,
+    payments: payments.map((p) => ({ id: p.id, amount: p.amount_satang, paid_at: p.paid_at, source: p.source, status: p.status, slip_id: p.slip_id, created_by: p.created_by })),
+  }
+}
+
+/** draft ที่สร้างเกิน DRAFT_DAYS วันโดยไม่มีใครยืนยัน = ไม่แสดง (ตรวจตอนอ่าน) @param {{ status: string, created_at: string }} l @param {number} now ms */
+export const loanVisible = (l, now) => l.status !== 'draft' || now - Date.parse(l.created_at) <= DRAFT_DAYS * 86400_000
+
+/** วันครบงวดที่ n (1-based) ที่ 12:00 เวลาไทย เป็น ISO — ใช้เป็น paid_at ของ "จ่ายไปแล้ว N งวด" @param {string} firstDue @param {number} n */
+export const dueIso = (firstDue, n) => new Date(Date.parse(`${schedule(firstDue, n)[n - 1]}T12:00:00+07:00`)).toISOString()

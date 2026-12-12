@@ -16,10 +16,12 @@ import { classify, PENDING_ANSWER_HOURS, SELF_MERCHANT, STALE_SLIP_HOURS } from 
 import { fixSlip } from '../slip/flow.ts'
 import { DUP_WINDOW_MINUTES } from '../dup.ts'
 import { wipedMessages, wipeWithBackup } from '../wipe.ts'
+import { handleLoanApi } from './loans.ts'
+import { visibleLoans } from '../loan.ts'
 
 export const API_MAX_BYTES = 16 * 1024
 
-type Auth = { couple: Couple; member: Member; members: Member[] }
+export type Auth = { couple: Couple; member: Member; members: Member[] }
 
 async function authenticate(ctx: Ctx, req: IncomingMessage, url: URL): Promise<Auth> {
   const m = (req.headers.authorization ?? '').match(/^Bearer (\S{1,4096})$/)
@@ -33,9 +35,9 @@ async function authenticate(ctx: Ctx, req: IncomingMessage, url: URL): Promise<A
   return { couple: ctx.repo.couple(member.couple_id)!, member, members: ctx.repo.members(member.couple_id) }
 }
 
-const bad = (msg: string) => new HttpError(400, msg)
+export const bad = (msg: string) => new HttpError(400, msg)
 
-async function jsonBody(req: IncomingMessage): Promise<Record<string, unknown>> {
+export async function jsonBody(req: IncomingMessage): Promise<Record<string, unknown>> {
   const buf = await readBody(req, API_MAX_BYTES)
   try {
     const v = JSON.parse(buf.toString('utf8') || '{}')
@@ -47,12 +49,12 @@ async function jsonBody(req: IncomingMessage): Promise<Record<string, unknown>> 
 }
 
 // ---------- validation ----------
-const isInt = (v: unknown, min: number, max: number): v is number => Number.isInteger(v) && (v as number) >= min && (v as number) <= max
-function text(v: unknown, field: string, max = 60) {
+export const isInt = (v: unknown, min: number, max: number): v is number => Number.isInteger(v) && (v as number) >= min && (v as number) <= max
+export function text(v: unknown, field: string, max = 60) {
   if (typeof v !== 'string' || !v.trim() || v.length > max) throw bad(`${field} ต้องเป็นข้อความ 1–${max} ตัวอักษร`)
   return v.trim()
 }
-function amount(v: unknown) {
+export function amount(v: unknown) {
   if (!isInt(v, 1, 100_000_000)) throw bad('amount ต้องเป็นสตางค์ (จำนวนเต็ม 1–100,000,000)')
   return v
 }
@@ -131,8 +133,9 @@ export async function handleApi(ctx: Ctx, req: IncomingMessage, res: ServerRespo
   let m: RegExpMatchArray | null
 
   if (M === 'GET' && p === '/api/me') {
-    return send(res, 200, { me: a.member.id, couple_id: a.couple.id, members: a.members.map(memberJson), settings: settingsJson(a.couple, ctx.cfg), today }), true
+    return send(res, 200, { me: a.member.id, couple_id: a.couple.id, members: a.members.map(memberJson), settings: settingsJson(a.couple, ctx.cfg), today, has_loans: visibleLoans(ctx, a.couple.id).length > 0 }), true
   }
+  if (await handleLoanApi(ctx, a, req, res, p)) return true
   if (M === 'GET' && p === '/api/today') {
     const l = repo.ledger(a.couple.id, today)
     return send(res, 200, {

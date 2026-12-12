@@ -217,8 +217,8 @@ report เต็มอยู่ใน vault `claude_ai/projects/harnkan/reports/
 | B17 | ✅ เสร็จ | `1b5bada` |
 | B18 | ✅ เสร็จ | `305c630` |
 | B19 | ✅ เสร็จ | `6ae783e` `85e8e2c` |
-| B21 | ✅ เสร็จ | (ดู CHANGELOG) |
-| B22 | ยังไม่ทำ | |
+| B21 | ✅ เสร็จ | `336e14b` |
+| B22 | ✅ เสร็จ | (ดู CHANGELOG) |
 | B23 | ยังไม่ทำ | |
 | B24 | ยังไม่ทำ | |
 
