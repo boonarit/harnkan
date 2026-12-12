@@ -138,6 +138,52 @@ export const MIGRATIONS: string[] = [
   `
   ALTER TABLE expenses ADD COLUMN treated_by INTEGER REFERENCES members(id) ON DELETE SET NULL;
   `,
+  // 6 (B21): หนี้ผ่อน — ตารางใหม่ล้วน แยกจาก ledger หารกัน · active ได้ 1 ต่อคู่
+  // forgiven_at = ยกหนี้ที่เหลือ (status closed) · remind = เปิด/ปิดเตือน · snooze_until = เลื่อนเตือนงวดนี้ (B24)
+  // loan_payments.status pending = ผู้ผ่อนบันทึกจ่ายไม่มีสลิป รอผู้ให้ยืมยืนยัน (ไม่นับ)
+  `
+  CREATE TABLE loans (
+    id INTEGER PRIMARY KEY,
+    couple_id INTEGER NOT NULL REFERENCES couples(id) ON DELETE CASCADE,
+    lender INTEGER NOT NULL REFERENCES members(id) ON DELETE CASCADE,
+    borrower INTEGER NOT NULL REFERENCES members(id) ON DELETE CASCADE,
+    title TEXT NOT NULL,
+    principal_satang INTEGER NOT NULL CHECK (principal_satang > 0),
+    installment_satang INTEGER NOT NULL CHECK (installment_satang > 0),
+    count INTEGER NOT NULL CHECK (count BETWEEN 1 AND 120),
+    first_due TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'draft' CHECK (status IN ('draft','active','closed','cancelled')),
+    remind INTEGER NOT NULL DEFAULT 1,
+    snooze_until TEXT,
+    created_by INTEGER REFERENCES members(id) ON DELETE CASCADE,
+    created_at TEXT NOT NULL DEFAULT ${NOW},
+    confirmed_at TEXT,
+    closed_at TEXT,
+    cancelled_at TEXT,
+    forgiven_at TEXT
+  );
+  CREATE UNIQUE INDEX loans_one_active ON loans (couple_id) WHERE status = 'active';
+  CREATE TABLE loan_payments (
+    id INTEGER PRIMARY KEY,
+    loan_id INTEGER NOT NULL REFERENCES loans(id) ON DELETE CASCADE,
+    slip_id INTEGER REFERENCES slips(id) ON DELETE SET NULL,
+    amount_satang INTEGER NOT NULL CHECK (amount_satang > 0),
+    paid_at TEXT NOT NULL,
+    source TEXT NOT NULL CHECK (source IN ('slip','manual','prior')),
+    status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('pending','active','deleted')),
+    created_by INTEGER REFERENCES members(id) ON DELETE CASCADE,
+    created_at TEXT NOT NULL DEFAULT ${NOW}
+  );
+  CREATE UNIQUE INDEX loan_payments_slip ON loan_payments (slip_id) WHERE status = 'active' AND slip_id IS NOT NULL;
+  CREATE TABLE loan_reminders (
+    id INTEGER PRIMARY KEY,
+    loan_id INTEGER NOT NULL REFERENCES loans(id) ON DELETE CASCADE,
+    due TEXT NOT NULL,
+    kind TEXT NOT NULL CHECK (kind IN ('pre','late2','late7')),
+    sent_at TEXT NOT NULL DEFAULT ${NOW},
+    UNIQUE (loan_id, due, kind)
+  );
+  `,
 ]
 
 export function openDb(path: string): DatabaseSync {

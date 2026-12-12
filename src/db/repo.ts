@@ -39,6 +39,16 @@ export type Settlement = {
   status: 'active' | 'deleted'; kind: 'transfer' | 'manual_close'; created_by: number | null; created_at: string
 }
 
+export type Loan = {
+  id: number; couple_id: number; lender: number; borrower: number; title: string; principal_satang: number; installment_satang: number
+  count: number; first_due: string; status: 'draft' | 'active' | 'closed' | 'cancelled'; remind: number; snooze_until: string | null
+  created_by: number | null; created_at: string; confirmed_at: string | null; closed_at: string | null; cancelled_at: string | null; forgiven_at: string | null
+}
+export type LoanPayment = {
+  id: number; loan_id: number; slip_id: number | null; amount_satang: number; paid_at: string; source: 'slip' | 'manual' | 'prior'
+  status: 'pending' | 'active' | 'deleted'; created_by: number | null; created_at: string
+}
+
 export type NewExpense = {
   coupleId: number; paidBy: number; amount: number; merchant: string; category?: string | null; occurredAt: string; day: string
   mode: SplitMode; ratio?: number | null; source: Expense['source']; slipId?: number | null; createdBy: number | null
@@ -418,6 +428,96 @@ export class Repo {
     const settlements = this.unmatchedSettlements(coupleId, day).map((s) => ({ from: ms.findIndex((m) => m.id === s.from_member) as Slot, amount: s.amount_satang }))
     const adjustments = this.adjustmentsSum(coupleId, day)
     return { day, carriedIn, adjustments, expenses, settlements, net: dailyNet({ expenses, settlements, carriedIn, adjustments }) }
+  }
+
+  // ---------- loans (B21) ----------
+  createLoan(l: { coupleId: number; lender: number; borrower: number; title: string; principal: number; installment: number; count: number; firstDue: string; createdBy: number; createdAt?: string }): Loan {
+    const id = this.run(`INSERT INTO loans (couple_id, lender, borrower, title, principal_satang, installment_satang, count, first_due, created_by, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, COALESCE(?, strftime('%Y-%m-%dT%H:%M:%SZ','now')))`,
+      l.coupleId, l.lender, l.borrower, l.title, l.principal, l.installment, l.count, l.firstDue, l.createdBy, l.createdAt ?? null)
+    const row = this.loan(id)!
+    this.audit(l.coupleId, 'loan', id, l.createdBy, 'create', null, row)
+    return row
+  }
+  loan(id: number) {
+    return this.get<Loan>('SELECT * FROM loans WHERE id = ?', id)
+  }
+  activeLoan(coupleId: number) {
+    return this.get<Loan>("SELECT * FROM loans WHERE couple_id = ? AND status = 'active'", coupleId)
+  }
+  loansOf(coupleId: number) {
+    return this.all<Loan>('SELECT * FROM loans WHERE couple_id = ? ORDER BY id DESC', coupleId)
+  }
+  updateLoan(id: number, p: Partial<Pick<Loan, 'status' | 'confirmed_at' | 'closed_at' | 'cancelled_at' | 'forgiven_at' | 'remind' | 'snooze_until'>>, memberId: number | null, action = 'update') {
+    const before = this.loan(id)!
+    const cols = Object.keys(p)
+    this.run(`UPDATE loans SET ${cols.map((c) => `${c} = ?`).join(', ')} WHERE id = ?`, ...(Object.values(p) as SQLInputValue[]), id)
+    const after = this.loan(id)!
+    this.audit(before.couple_id, 'loan', id, memberId, action, before, after)
+    return after
+  }
+  loanPayments(loanId: number, statuses = ['active']) {
+    return this.all<LoanPayment>(`SELECT * FROM loan_payments WHERE loan_id = ? AND status IN (${statuses.map(() => '?').join(',')}) ORDER BY paid_at, id`, loanId, ...statuses)
+  }
+  loanPayment(id: number) {
+    return this.get<LoanPayment>('SELECT * FROM loan_payments WHERE id = ?', id)
+  }
+  /** ค่าผ่อนที่ยังนับของสลิปนี้ */
+  loanPaymentOfSlip(slipId: number) {
+    return this.get<LoanPayment>("SELECT * FROM loan_payments WHERE slip_id = ? AND status = 'active'", slipId)
+  }
+  addLoanPayment(p: { loanId: number; amount: number; paidAt: string; source: LoanPayment['source']; slipId?: number | null; createdBy: number | null; status?: 'active' | 'pending'; createdAt?: string }): LoanPayment {
+    return this.tx(() => {
+      const loan = this.loan(p.loanId)!
+      const id = this.run(`INSERT INTO loan_payments (loan_id, slip_id, amount_satang, paid_at, source, status, created_by, created_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, COALESCE(?, strftime('%Y-%m-%dT%H:%M:%SZ','now')))`,
+        p.loanId, p.slipId ?? null, p.amount, p.paidAt, p.source, p.status ?? 'active', p.createdBy, p.createdAt ?? null)
+      if (p.slipId) this.run('UPDATE slips SET ignored = 0 WHERE id = ?', p.slipId)
+      const row = this.loanPayment(id)!
+      this.audit(loan.couple_id, 'loan_payment', id, p.createdBy, 'create', null, row)
+      this.syncLoan(loan.id, p.createdBy, p.createdAt)
+      return row
+    })
+  }
+  /** pending → active (ผู้ให้ยืมยืนยัน) */
+  confirmLoanPayment(id: number, memberId: number, at?: string) {
+    return this.tx(() => {
+      const before = this.loanPayment(id)!
+      this.run("UPDATE loan_payments SET status = 'active' WHERE id = ? AND status = 'pending'", id)
+      const after = this.loanPayment(id)!
+      this.audit(this.loan(before.loan_id)!.couple_id, 'loan_payment', id, memberId, 'confirm', before, after)
+      this.syncLoan(before.loan_id, memberId, at)
+      return after
+    })
+  }
+  deleteLoanPayment(id: number, memberId: number | null, at?: string) {
+    return this.tx(() => {
+      const before = this.loanPayment(id)
+      if (!before || before.status === 'deleted') throw new Error('ไม่พบรายการ')
+      this.run("UPDATE loan_payments SET status = 'deleted' WHERE id = ?", id)
+      const after = this.loanPayment(id)!
+      this.audit(this.loan(before.loan_id)!.couple_id, 'loan_payment', id, memberId, 'delete', before, after)
+      this.syncLoan(before.loan_id, memberId, at)
+      return after
+    })
+  }
+  /**
+   * จ่ายครบ → closed · ลบ payment จนไม่ครบ → active อีกครั้ง (ยกเว้นยกหนี้แล้ว หรือคู่มีหนี้ active อื่นอยู่แล้ว)
+   */
+  private syncLoan(loanId: number, memberId: number | null, at?: string) {
+    const l = this.loan(loanId)!
+    const paid = this.loanPayments(loanId).reduce((s, p) => s + p.amount_satang, 0)
+    const done = paid >= l.installment_satang * l.count
+    if (l.status === 'active' && done) this.updateLoan(loanId, { status: 'closed', closed_at: at ?? new Date().toISOString() }, memberId, 'close')
+    else if (l.status === 'closed' && !done && !l.forgiven_at && !this.activeLoan(l.couple_id)) this.updateLoan(loanId, { status: 'active', closed_at: null }, memberId, 'reopen')
+  }
+  /** สลิปที่ผูกค่าผ่อน: ยังมีหนี้ที่เปิด → เก็บรูป (null) · ปิด/ยกเลิกแล้ว → วันที่จบล่าสุด · ไม่ผูก = undefined */
+  loanSlipHold(slipId: number): { open: boolean; endedAt: string | null } | undefined {
+    const rows = this.all<{ status: Loan['status']; ended: string | null }>(`SELECT l.status, COALESCE(l.closed_at, l.cancelled_at) AS ended
+      FROM loan_payments p JOIN loans l ON l.id = p.loan_id WHERE p.slip_id = ? AND p.status <> 'deleted'`, slipId)
+    if (!rows.length) return undefined
+    if (rows.some((r) => r.status === 'draft' || r.status === 'active')) return { open: true, endedAt: null }
+    return { open: false, endedAt: rows.map((r) => r.ended ?? '').sort().at(-1) || null }
   }
 
   // ---------- audit_log ----------

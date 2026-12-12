@@ -358,7 +358,7 @@ test('migrate v4 → v5 (B19): treat เดิม → ป้าย "<คนจ�
   const before = new Repo(db).ledger(1, '2026-09-29').net
   assert.equal(before, 4500)
   migrate(db)
-  assert.equal(db.prepare('PRAGMA user_version').get()!.user_version, 5)
+  assert.equal(db.prepare('PRAGMA user_version').get()!.user_version, MIGRATIONS.length) // v5 ขึ้นไป (B21 เพิ่ม v6)
   const r = new Repo(db)
   assert.equal(r.ledger(1, '2026-09-29').net, before)
   const e = r.expense(1)!

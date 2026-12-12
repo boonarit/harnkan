@@ -5,7 +5,7 @@ import { QR_TTL_MS } from '../promptpay/qr.ts'
 import { LOG_MAX_BYTES, log } from '../log.ts'
 
 /**
- * ลบรูปสลิปเก่ากว่า slip_retention_days (ค่าต่อคู่ใน DB, ไม่ตั้งใช้ SLIP_RETENTION_DAYS) — ตัวเลขใน DB เก็บไว้
+ * ลบรูปสลิปเก่ากว่า slip_retention_days (สลิปค่าผ่อนของหนี้ที่ยังเปิดไม่ลบ) (ค่าต่อคู่ใน DB, ไม่ตั้งใช้ SLIP_RETENTION_DAYS) — ตัวเลขใน DB เก็บไว้
  * + ลบรูป QR หมดอายุ + ตัด stdout log ของ launchd ที่เกินขนาด
  */
 export function runRetention(ctx: Ctx) {
@@ -17,6 +17,9 @@ export function runRetention(ctx: Ctx) {
     const cutoff = new Date(now - days * 86400_000).toISOString()
     for (const s of repo.slipImages(c.id)) {
       if (s.created_at >= cutoff) continue
+      // สลิปค่าผ่อน: เก็บจนปิด/ยกเลิกหนี้ แล้วนับวันเก็บจากวันที่ปิด
+      const hold = repo.loanSlipHold(s.id)
+      if (hold && (hold.open || (hold.endedAt ?? '') >= cutoff)) continue
       const f = resolve(cfg.dataDir, s.image_path!)
       if (f.startsWith(resolve(cfg.dataDir, 'slips') + '/')) rmSync(f, { force: true })
       repo.updateSlip(s.id, { image_path: null })
