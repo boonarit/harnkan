@@ -267,7 +267,7 @@ async function viewSettle() {
   $app().innerHTML = `
     <h1>เคลียร์ยอด</h1>
     <section class="hero">
-      <div class="label">${p.summary_date ? `ยอดสรุป ${thaiDate(p.summary_date)}` : 'ยอดตอนนี้'}</div>
+      <div class="label">${p.summary_date ? `ยอดสรุป ${thaiDate(p.summary_date)}${t.adjustments ? ' (รวมที่แก้ย้อนหลัง)' : ''}` : 'ยอดตอนนี้'}</div>
       <div class="big" data-testid="settle-amount">${baht(p.amount)}</div>
       <div class="who">${name(p.from)} โอนให้ ${name(p.to)}</div>
     </section>
@@ -318,7 +318,7 @@ async function viewHistory(month, selected) {
   const cell = (d) => {
     if (!d) return '<td></td>'
     const x = byDate.get(d)
-    const cls = [x ? 'has' : '', d === me.today ? 'today' : '', x?.settled ? 'settled' : ''].join(' ')
+    const cls = [x ? 'has' : '', d === me.today ? 'today' : '', x?.settled && !x.adjusted ? 'settled' : ''].join(' ')
     return `<td><button type="button" class="${cls}" data-date="${d}" aria-label="${thaiDate(d)}${x ? ` ${x.bills} รายการ` : ''}">
       ${Number(d.slice(8))}${x ? `<span class="n">${x.net === null ? '' : baht(Math.abs(x.net)).replace('฿', '')}</span>` : ''}</button></td>`
   }
@@ -337,7 +337,8 @@ async function viewHistory(month, selected) {
     const x = byDate.get(date)
     const el = /** @type {HTMLElement} */ ($app().querySelector('#day-detail'))
     el.innerHTML = `<h2>${thaiDate(date)}</h2>
-      ${x && x.net !== null ? `<p>${esc(netSentence(x.net, me.members))} ${x.net ? baht(Math.abs(x.net)) : ''} ${x.settled ? '· เคลียร์แล้ว ✅' : ''}</p>` : ''}
+      ${x && x.net !== null ? `<p>${esc(netSentence(x.net, me.members))} ${x.net ? baht(Math.abs(x.net)) : ''} ${x.settled && !x.adjusted ? '· เคลียร์แล้ว ✅' : ''}</p>` : ''}
+      ${x?.adjusted ? `<p class="muted" data-testid="adjusted">แก้รายการหลังสรุป · เดิมสรุปไว้ ${esc(netSentence(x.net - x.adjusted, me.members))}${x.net === x.adjusted ? '' : ` ${baht(Math.abs(x.net - x.adjusted))}`}${x.settled ? ' (เคลียร์แล้ว ✅)' : ''} · ส่วนต่าง ${baht(Math.abs(x.adjusted))} รวมในยอดวันที่ ${x.adjusted_on.map(thaiDate).join(', ')} แล้ว</p>` : ''}
       ${d.expenses.length ? `<ul class="list">${d.expenses.map(expenseRow).join('')}</ul>` : '<p class="muted">ไม่มีรายการ</p>'}
       ${d.settlements?.length ? `<h2>การโอน</h2><ul class="list">${d.settlements.map(settlementRow).join('')}</ul>` : ''}`
   }

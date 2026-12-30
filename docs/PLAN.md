@@ -260,6 +260,7 @@ report เต็มอยู่ใน vault `claude_ai/projects/harnkan/reports/
 | B26 | ✅ เสร็จ (โหมด fake · ยังไม่ deploy) | `1598215` |
 | B27 | ✅ เสร็จ (โหมด fake · ยังไม่ deploy) | `1598215` |
 | B28 | ✅ เสร็จ | `1abd503` |
+| B29 | ✅ เสร็จ (แก้บั๊กยอดหลังแก้รายการย้อนหลัง) | ดู CHANGELOG |
 
 ครบ B01–B14 ในโหมด fake · เทสต์ 98 ตัวเขียวบน Node 26 (M1) และ Node 22 · `npm run check` ผ่าน · ไม่มีเรื่องติดที่ต้องจด QUESTIONS.md
 

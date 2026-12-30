@@ -91,7 +91,7 @@ export function thaiDate(date: string) {
 /** การ์ดสรุปตามเวลาสรุปของคู่: ยอดเดียว · ใครโอนให้ใคร · จำนวนบิล · QR · ปุ่มทบไปพรุ่งนี้ · title บอกวันที่เสมอ (summaryTitle) */
 export function summaryCard(opts: {
   summaryId: number; title: string; amount: number; from: Member; to: Member; bills: number; carriedIn: number; qrUrl: string | null
-  appLink?: string | null
+  appLink?: string | null; note?: string
 }): Message {
   const { from, to } = opts
   const body: Record<string, unknown>[] = [
@@ -100,6 +100,7 @@ export function summaryCard(opts: {
     { type: 'text', text: `${from.display_name} โอนให้ ${to.display_name}`, size: 'md', color: '#FFFFFF', weight: 'bold' },
     { type: 'text', text: `จาก ${opts.bills} รายการ${opts.carriedIn ? ` · ยอดยกมา ${formatBaht(opts.carriedIn)}` : ''}`, size: 'sm', color: '#B8B0A3', wrap: true },
   ]
+  if (opts.note) body.push({ type: 'text', text: opts.note, size: 'sm', color: '#F2B28C', wrap: true })
   const account = !opts.qrUrl && to.bank_account ? to.bank_account : null
   if (account) body.push({ type: 'text', text: `โอนเข้า ${to.bank_name ?? 'บัญชี'} ${account}`, size: 'md', color: '#FFFFFF', wrap: true })
   else if (!opts.qrUrl) body.push({ type: 'text', text: `${to.display_name} ยังไม่ได้ตั้งเบอร์พร้อมเพย์หรือเลขบัญชีในแอป`, size: 'xs', color: '#F2B28C', wrap: true })

@@ -305,6 +305,12 @@ export class Repo {
     return this.get<{ s: number }>('SELECT COALESCE(SUM(delta_satang), 0) AS s FROM adjustments WHERE couple_id = ? AND day = ?', coupleId, day)!.s
   }
 
+  /** ส่วนต่างจากการแก้/ลบบิลหลังสรุป แยกตามวันของบิล · counted_on = วันที่ส่วนต่างไปเข้ายอด */
+  corrections(coupleId: number, from: string, to: string) {
+    return this.all<{ day: string; delta: number; counted_on: string }>(`SELECT e.day AS day, SUM(a.delta_satang) AS delta, GROUP_CONCAT(DISTINCT a.day) AS counted_on
+      FROM adjustments a JOIN expenses e ON e.id = a.expense_id WHERE a.couple_id = ? AND e.day BETWEEN ? AND ? GROUP BY e.day HAVING delta <> 0`, coupleId, from, to)
+  }
+
   // ---------- slips ----------
   createSlip(s: Partial<Slip> & { couple_id: number; member_id: number }): Slip {
     const cols = Object.keys(s)
@@ -391,9 +397,13 @@ export class Repo {
       const s = before.summary_id ? this.summaryById(before.summary_id) : undefined
       if (s) {
         const paid = s.paid_satang - signed
-        const left = s.net_satang - paid
-        this.updateSummary(s.id, { paid_satang: paid, settled: s.net_satang === 0 || left === 0 || Math.sign(left) !== Math.sign(s.net_satang) ? 1 : 0 })
         adjust = (this.latestSummary(before.couple_id)?.date ?? '') > s.date
+        const fixed = adjust ? 0 : this.owed(s) - this.outstanding(s) // สรุปล่าสุด: รวมส่วนที่แก้ย้อนหลัง
+        const net = s.net_satang + fixed
+        const left = net - paid
+        // ส่วนที่แก้ถูกโอนแยกไปแล้ว (ไม่ผูกสรุป) → ไม่เปิดสรุปกลับมาทวงซ้ำ ใช้ยอดสดแทน
+        const paidApart = fixed !== 0 && this.unmatchedSettlements(s.couple_id, today).length > 0
+        this.updateSummary(s.id, { paid_satang: paid, settled: paidApart || net === 0 || left === 0 || Math.sign(left) !== Math.sign(net) ? 1 : 0 })
       } else adjust = this.isClosed(before.couple_id, before.day)
       if (adjust) this.run('INSERT INTO adjustments (couple_id, day, delta_satang, reason) VALUES (?, ?, ?, ?)', before.couple_id, today, signed, 'ลบการโอนของวันที่ปิดยอดแล้ว')
       const after = this.settlement(id)!
@@ -431,6 +441,16 @@ export class Repo {
   /** ยอดคงค้างของสรุปหนึ่งวัน (บวก = B ค้าง A) */
   outstanding(s: Summary) {
     return s.net_satang - s.paid_satang
+  }
+  /** สรุปล่าสุดที่ยังรอโอน · กด "ปิดยอดเป็น 0" หลังสรุปโดยไม่ผูกสรุป (ยอดสดกลับทิศ) = ไม่รอแล้ว · ลบการปิดยอด = กลับมารอ */
+  openSummary(coupleId: number) {
+    const s = this.latestSummary(coupleId)
+    if (!s || s.settled) return undefined
+    return this.get("SELECT 1 FROM settlements WHERE couple_id = ? AND day > ? AND summary_id IS NULL AND kind = 'manual_close' AND status = 'active'", coupleId, s.date) ? undefined : s
+  }
+  /** ยอดที่ต้องโอนของสรุป**ล่าสุด** = ยอดค้าง + ส่วนที่แก้รายการย้อนหลังหลังสรุป · ไม่รวมบิลใหม่ */
+  owed(s: Summary) {
+    return this.outstanding(s) + this.get<{ s: number }>('SELECT COALESCE(SUM(delta_satang), 0) AS s FROM adjustments WHERE couple_id = ? AND day > ?', s.couple_id, s.date)!.s
   }
   /** สถานะยอดของวันทางบัญชี `day` ณ ตอนนี้ */
   ledger(coupleId: number, day: string) {

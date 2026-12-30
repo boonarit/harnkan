@@ -11,6 +11,7 @@ import { addDays } from '../domain/time.js'
 import { isPromptpayId, promptpayPayload } from '../promptpay/qr.ts'
 import { validateName } from '../domain/name.js'
 import { HttpError, readBody, send } from '../http.ts'
+import { withFreshCard } from '../jobs/summary.ts'
 import { closeBalance } from '../settle.ts'
 import { classify, PENDING_ANSWER_HOURS, SELF_MERCHANT, STALE_SLIP_HOURS } from '../slip/classify.ts'
 import { fixSlip } from '../slip/flow.ts'
@@ -107,15 +108,16 @@ function ignoredSlips(ctx: Ctx, a: Auth) {
   })
 }
 
-/** ยอดที่ควรโอนตอนนี้: สรุปล่าสุดที่ยังค้าง ถ้าไม่มีใช้ยอดสด · ยอดสดเป็น 0 = ไม่มีใครติดใคร (เช่นหลังปิดยอดเป็น 0) */
+/** ยอดที่ควรโอนตอนนี้: สรุปล่าสุดที่ยังค้าง (รวมส่วนที่แก้ย้อนหลัง) ถ้าไม่มีใช้ยอดสด · ยอดสดเป็น 0 = ไม่มีใครติดใคร (เช่นหลังปิดยอดเป็น 0) */
 function pending(ctx: Ctx, a: Auth, day: string) {
   if (ctx.repo.ledger(a.couple.id, day).net === 0) return null
-  const open = ctx.repo.latestSummary(a.couple.id, '9999-12-31')
-  const net = open && !open.settled && ctx.repo.outstanding(open) !== 0 ? ctx.repo.outstanding(open) : ctx.repo.ledger(a.couple.id, day).net
+  const open = ctx.repo.openSummary(a.couple.id)
+  const owed = open ? ctx.repo.owed(open) : 0
+  const net = owed || ctx.repo.ledger(a.couple.id, day).net
   const d = decide(net, 0)
   if (d.action === 'zero') return null
   const to = a.members[d.to]
-  return { amount: d.amount, from: a.members[d.from].id, to: to.id, promptpay_id: to.promptpay_id, bank_name: to.bank_name ?? null, bank_account: to.bank_account ?? null, summary_date: open && !open.settled ? open.date : null }
+  return { amount: d.amount, from: a.members[d.from].id, to: to.id, promptpay_id: to.promptpay_id, bank_name: to.bank_name ?? null, bank_account: to.bank_account ?? null, summary_date: owed ? open!.date : null }
 }
 
 function ownExpense(ctx: Ctx, a: Auth, id: string) {
@@ -128,6 +130,10 @@ function ownExpense(ctx: Ctx, a: Auth, id: string) {
 export async function handleApi(ctx: Ctx, req: IncomingMessage, res: ServerResponse, url: URL): Promise<boolean> {
   if (!url.pathname.startsWith('/api/')) return false
   const a = await authenticate(ctx, req, url)
+  return req.method === 'GET' ? route(ctx, a, req, res, url) : withFreshCard(ctx, a.couple, () => route(ctx, a, req, res, url))
+}
+
+async function route(ctx: Ctx, a: Auth, req: IncomingMessage, res: ServerResponse, url: URL): Promise<boolean> {
   const { repo } = ctx
   const today = ctx.repo.dayOf(a.couple, ctx.now())
   const p = url.pathname
@@ -153,7 +159,7 @@ export async function handleApi(ctx: Ctx, req: IncomingMessage, res: ServerRespo
     if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) throw bad('month ต้องเป็น YYYY-MM')
     const from = `${month}-01`
     const to = addDays(`${addDays(from, 31).slice(0, 7)}-01`, -1)
-    const days = new Map<string, { date: string; bills: number; spent: number; net: number | null; action: string | null; settled: boolean }>()
+    const days = new Map<string, { date: string; bills: number; spent: number; net: number | null; action: string | null; settled: boolean; adjusted?: number; adjusted_on?: string[] }>()
     const day = (d: string) => days.get(d) ?? days.set(d, { date: d, bills: 0, spent: 0, net: null, action: null, settled: false }).get(d)!
     for (const e of repo.expensesBetween(a.couple.id, from, to)) {
       const x = day(e.day)
@@ -161,6 +167,11 @@ export async function handleApi(ctx: Ctx, req: IncomingMessage, res: ServerRespo
       x.spent += e.amount_satang
     }
     for (const s of repo.summariesBetween(a.couple.id, from, to)) Object.assign(day(s.date), { net: s.net_satang, action: s.action, settled: !!s.settled })
+    // วันที่แก้บิลหลังสรุป: net = ยอดหลังแก้ · ยอดที่เคยสรุป = net - adjusted
+    for (const c of repo.corrections(a.couple.id, from, to)) {
+      const x = day(c.day)
+      if (x.net !== null) Object.assign(x, { net: x.net + c.delta, adjusted: c.delta, adjusted_on: c.counted_on.split(',').sort() })
+    }
     if (today >= from && today <= to && days.has(today)) day(today).net = repo.ledger(a.couple.id, today).net
     return send(res, 200, { month, days: [...days.values()].sort((x, y) => x.date.localeCompare(y.date)) }), true
   }

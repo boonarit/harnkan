@@ -10,6 +10,7 @@ import type { Handlers, LineEvent } from './line/router.ts'
 import { onAwaitingAmount, onImage, onSlipPostback } from './slip/flow.ts'
 import { nudge, onboardCard } from './onboard.ts'
 import { dupNote } from './dup.ts'
+import { withFreshCard } from './jobs/summary.ts'
 import { carrySummary } from './settle.ts'
 import { onWipePostback, startWipe } from './wipe.ts'
 import { borrowMessage, changeEntry, debtStatusMessage, onDebtPostback } from './debt.ts'
@@ -145,7 +146,7 @@ async function onPostback(ctx: Ctx, ev: LineEvent, who: Who) {
 }
 
 export const handlers: Handlers = {
-  text: onText,
-  postback: onPostback,
+  text: (ctx, ev, who) => withFreshCard(ctx, who.couple, () => onText(ctx, ev, who)),
+  postback: (ctx, ev, who) => withFreshCard(ctx, who.couple, () => onPostback(ctx, ev, who)),
   image: async (ctx, ev, who) => void (await onImage(ctx, ev, who)),
 }
