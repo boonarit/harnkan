@@ -221,6 +221,10 @@ export const MIGRATIONS: string[] = [
   CREATE INDEX debt_entries_debt ON debt_entries (debt_id);
   CREATE UNIQUE INDEX debt_entries_slip ON debt_entries (slip_id) WHERE status = 'active' AND slip_id IS NOT NULL;
   `,
+  // 8 (B28): คืนเท่ารายการที่ยืม · pays_id = รายการยืมที่การคืนนี้จ่าย (null = คืนเป็นก้อน) · ไม่มีผลต่อยอด
+  `
+  ALTER TABLE debt_entries ADD COLUMN pays_id INTEGER REFERENCES debt_entries(id) ON DELETE SET NULL;
+  `,
 ]
 
 export function openDb(path: string): DatabaseSync {

@@ -1,5 +1,6 @@
 import type { DatabaseSync, SQLInputValue } from 'node:sqlite'
 import { dailyNet } from '../domain/balance.js'
+import { payable } from '../domain/debt.js'
 import { effect, splitShares, treaterOf } from '../domain/split.js'
 import { addDays, businessDay } from '../domain/time.js'
 import type { SplitMode } from '../domain/split.js'
@@ -56,7 +57,7 @@ export type Debt = {
 }
 export type DebtEntry = {
   id: number; debt_id: number; kind: 'opening' | 'borrow' | 'repay'; amount_satang: number; note: string | null; occurred_at: string; slip_id: number | null
-  status: 'pending' | 'active' | 'deleted'; created_by: number | null; created_at: string; deleted_by: number | null; deleted_at: string | null
+  status: 'pending' | 'active' | 'deleted'; created_by: number | null; created_at: string; deleted_by: number | null; deleted_at: string | null; pays_id: number | null
 }
 
 export type NewExpense = {
@@ -572,12 +573,24 @@ export class Repo {
   }
   addDebtEntry(p: { debtId: number; kind: DebtEntry['kind']; amount: number; note?: string | null; occurredAt: string; slipId?: number | null; status?: 'active' | 'pending'; createdBy: number; createdAt: string }): DebtEntry {
     return this.tx(() => {
-      const id = this.run('INSERT INTO debt_entries (debt_id, kind, amount_satang, note, occurred_at, slip_id, status, created_by, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
-        p.debtId, p.kind, p.amount, p.note || null, p.occurredAt, p.slipId ?? null, p.status ?? 'active', p.createdBy, p.createdAt)
+      // คืนเท่ารายการที่ยืมพอดีรายการเดียว → จับคู่ให้ · หลายรายการ = คืนเป็นก้อนไว้ก่อน ให้คนเลือก
+      const same = p.kind === 'repay' ? payable(this.debtEntries(p.debtId), p.amount) : []
+      const id = this.run('INSERT INTO debt_entries (pays_id, debt_id, kind, amount_satang, note, occurred_at, slip_id, status, created_by, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+        same.length === 1 ? same[0].id : null, p.debtId, p.kind, p.amount, p.note || null, p.occurredAt, p.slipId ?? null, p.status ?? 'active', p.createdBy, p.createdAt)
       if (p.slipId) this.run('UPDATE slips SET ignored = 0 WHERE id = ?', p.slipId)
       const row = this.debtEntry(id)!
       this.audit(this.debt(p.debtId)!.couple_id, 'debt_entry', id, p.createdBy, 'create', null, row)
       return row
+    })
+  }
+  /** จับคู่การคืนกับรายการยืม · null = คืนเป็นก้อน (ยอดไม่เปลี่ยน) */
+  setDebtPays(id: number, paysId: number | null, memberId: number) {
+    return this.tx(() => {
+      const before = this.debtEntry(id)!
+      this.run('UPDATE debt_entries SET pays_id = ? WHERE id = ?', paysId, id)
+      const after = this.debtEntry(id)!
+      this.audit(this.debt(before.debt_id)!.couple_id, 'debt_entry', id, memberId, 'pair', before, after)
+      return after
     })
   }
   confirmDebtEntry(id: number, memberId: number) {

@@ -8,7 +8,7 @@
 //        deleteSettlement(id) · closeBalance() · countSlip(id) · dismissSlip(id) · wipeInfo() · wipeAll(confirm)
 //        loans() · loan(id) · createLoan(body) · loanAction(id, confirm|reject|cancel|forgive) · addLoanPayment(id, body)
 //        debts() · debt(id) · createDebt(body) · debtAction(id, confirm|reject|cancel|close) · saveDebt(id, patch)
-//        addDebtEntry(id, body) · confirmDebtEntry(id, eid) · deleteDebtEntry(id, eid) · debtQr(id, amount) · debtSlip(slipId)
+//        addDebtEntry(id, body) · confirmDebtEntry(id, eid) · deleteDebtEntry(id, eid) · pairDebtEntry(id, eid, borrowId | null) · debtQr(id, amount) · debtSlip(slipId)
 //        confirmLoanPayment(id, pid) · deleteLoanPayment(id, pid) · setLoanRemind(id, on) · loanQr(id)
 import { dailyNet } from '#domain/balance.js'
 import { effect, splitShares, treaterOf } from '#domain/split.js'
@@ -16,7 +16,7 @@ import { addDays, businessDay } from '#domain/time.js'
 import { validateName } from '#domain/name.js'
 import { bangkokDate } from '#domain/time.js'
 import { dueIso, loanJson } from '#domain/loan.js'
-import { debtBalance, debtJson } from '#domain/debt.js'
+import { debtBalance, debtJson, payable } from '#domain/debt.js'
 
 export class ApiError extends Error {
   /** @param {number} status @param {string} message @param {string} [field] ช่องที่ผิด */
@@ -128,6 +128,8 @@ export class ApiAdapter {
   confirmDebtEntry(id, eid) { return this.call('POST', `/debts/${id}/entries/${eid}/confirm`) }
   /** @param {number} id @param {number} eid */
   deleteDebtEntry(id, eid) { return this.call('DELETE', `/debts/${id}/entries/${eid}`) }
+  /** คืนรายการไหน · null = คืนเป็นก้อน @param {number} id @param {number} eid @param {number | null} pays */
+  pairDebtEntry(id, eid, pays) { return this.call('PATCH', `/debts/${id}/entries/${eid}`, { pays }) }
   /** @param {number} id @param {number} amount สตางค์ */
   async debtQr(id, amount) {
     try { return URL.createObjectURL(await this.call('GET', `/debts/${id}/qr.png?amount=${amount}`, undefined, true)) } catch { return null }
@@ -500,9 +502,10 @@ export class LocalAdapter {
     if (d.status !== 'active') throw new ApiError(409, 'บัญชียืมนี้ยังไม่เริ่มหรือปิดไปแล้ว')
     if (!Number.isInteger(b.amount) || b.amount <= 0) throw new ApiError(400, 'amount ต้องเป็นสตางค์')
     if (b.kind === 'repay' && b.amount > debtBalance(s.debt_entries.filter((e) => e.debt_id === id))) throw new ApiError(409, 'ยอดคืนมากกว่ายอดคงเหลือ')
+    const same = b.kind === 'repay' ? payable(s.debt_entries.filter((e) => e.debt_id === id), b.amount) : []
     const today = bangkokDate(this.now())
     const at = b.date && b.date !== today ? Date.parse(`${b.date}T12:00:00+07:00`) : this.now()
-    s.debt_entries.push({ id: ++s.seq, debt_id: id, kind: b.kind, amount_satang: b.amount, note: b.note || null, occurred_at: new Date(at).toISOString(), slip_id: null, status: 'active', created_by: b.created_by ?? s.me })
+    s.debt_entries.push({ id: ++s.seq, debt_id: id, kind: b.kind, amount_satang: b.amount, note: b.note || null, occurred_at: new Date(at).toISOString(), slip_id: null, status: 'active', created_by: b.created_by ?? s.me, pays_id: same.length === 1 ? same[0].id : null })
     return this.saved(s, d)
   }
   /** @param {number} id @param {number} _eid */
@@ -513,6 +516,14 @@ export class LocalAdapter {
     const e = s.debt_entries.find((x) => x.id === eid && x.debt_id === id)
     if (!e || e.kind === 'opening') throw new ApiError(404, 'ไม่พบรายการ')
     Object.assign(e, { status: 'deleted', deleted_by: s.me })
+    return this.saved(s, d)
+  }
+  /** @param {number} id @param {number} eid @param {number | null} pays */
+  async pairDebtEntry(id, eid, pays) {
+    const { s, d } = this.findDebt(id)
+    const e = s.debt_entries.find((x) => x.id === eid && x.debt_id === id)
+    if (!e) throw new ApiError(404, 'ไม่พบรายการ')
+    e.pays_id = pays
     return this.saved(s, d)
   }
   /** @param {number} _id @param {number} _amount */

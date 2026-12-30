@@ -25,7 +25,7 @@ test('รอบเดือน: วันที่ 31 = วันสุดท้
   const rows = [E(1, 'opening', 100000, '2026-10-10'), E(2, 'borrow', 5000, '2026-10-31'), E(3, 'repay', 20000, '2026-11-01'), E(4, 'borrow', 700, '2026-11-30'), E(5, 'borrow', 900, '2026-12-01')]
   const oct = periodSummary(rows, '2026-10-01', '2026-11-01')
   const nov = periodSummary(rows, '2026-11-01', '2026-12-01')
-  assert.deepEqual(oct, { opening: 100000, borrowed: 5000, borrowed_count: 1, repaid: 0, repaid_count: 0, closing: 105000 })
+  assert.deepEqual(oct, { opening: 100000, borrowed: 5000, borrowed_count: 1, repaid: 0, repaid_count: 0, repaid_items: 0, repaid_items_count: 0, closing: 105000 })
   assert.equal(nov.opening, oct.closing)
   assert.equal(nov.closing, 85700)
   assert.equal(monthsLeft(85700, 20000), 5)

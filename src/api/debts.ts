@@ -2,7 +2,7 @@
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import QRCode from 'qrcode'
 import type { Ctx } from '../app.ts'
-import { addEntry, answerDebt, changeEntryFromApp, createDebt, debtView, endDebt, setDebt, visibleDebts, type DebtResult } from '../debt.ts'
+import { addEntry, answerDebt, changeEntryFromApp, createDebt, debtView, endDebt, pairEntryFromApp, setDebt, visibleDebts, type DebtResult } from '../debt.ts'
 import { HttpError, send } from '../http.ts'
 import { loanToday } from '../loan.ts'
 import { promptpayPayload } from '../promptpay/qr.ts'
@@ -54,8 +54,13 @@ export async function handleDebtApi(ctx: Ctx, a: Auth, req: IncomingMessage, res
     return done(await addEntry(ctx, a, d.id, { kind: b.kind, amount: amount(b.amount), note: b.note ? text(b.note, 'note', 60) : null, occurredAt: new Date(at).toISOString() }), 201)
   }
   const e = sub?.match(/^entries\/(\d{1,12})(\/confirm)?$/)
-  if (e && ((e[2] && M === 'POST') || (!e[2] && M === 'DELETE'))) {
+  if (e && ((e[2] && M === 'POST') || (!e[2] && (M === 'DELETE' || M === 'PATCH')))) {
     if (ctx.repo.debtEntry(Number(e[1]))?.debt_id !== d.id) throw new HttpError(404, 'ไม่พบรายการ')
+    if (M === 'PATCH') {
+      const { pays } = await jsonBody(req)
+      if (pays !== null && !isInt(pays, 1, Number.MAX_SAFE_INTEGER)) throw bad('pays ต้องเป็น id รายการยืม หรือ null')
+      return done(await pairEntryFromApp(ctx, a, Number(e[1]), pays as number | null))
+    }
     return done(await changeEntryFromApp(ctx, a, Number(e[1]), e[2] ? 'pay' : 'del'))
   }
   // QR สร้างสด ยอดที่จะคืนเลือกเองได้ (?amount= สตางค์)

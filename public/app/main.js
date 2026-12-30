@@ -666,15 +666,18 @@ function debtEntries(d) {
     return `<h2>${thaiMonth(mo)}</h2><p class="muted">ยืม ${baht(sum('borrow'))} · คืน ${baht(sum('repay'))}</p>
     <ul class="list">${rows.map((e) => {
       const gone = e.status === 'deleted'
+      const title = e.pays ? `คืน${e.pays}` : e.note ?? (e.kind === 'repay' ? 'คืนเป็นก้อน' : DEBT_KIND[e.kind])
       const amt = `${e.kind === 'repay' ? '−' : '+'}${baht(e.amount)}`
       return `<li><div class="row${gone ? ' gone' : ''}">
-      <span class="main"><span class="title">${gone ? '<s>' : ''}${esc(e.note ?? DEBT_KIND[e.kind])}${gone ? '</s>' : ''}</span>
-        <span class="meta">${thaiDate(e.date)} · ${e.note ? `${DEBT_KIND[e.kind]} · ` : ''}${name(e.created_by)}บันทึก${gone ? ` · ${name(e.deleted_by)}ลบ` : e.status === 'pending' ? ' · รอผู้ให้ยืมยืนยัน' : ''}</span></span>
+      <span class="main"><span class="title">${gone ? '<s>' : ''}${esc(title)}${gone ? '</s>' : ''}${e.paid ? ' <span class="paid">✓ คืนแล้ว</span>' : ''}</span>
+        <span class="meta">${thaiDate(e.date)} · ${e.note ? `${e.pays ? `${esc(e.note)} · ` : ''}${DEBT_KIND[e.kind]} · ` : ''}${name(e.created_by)}บันทึก${gone ? ` · ${name(e.deleted_by)}ลบ` : e.status === 'pending' ? ' · รอผู้ให้ยืมยืนยัน' : ''}</span></span>
       <span class="amt">${gone ? `<s>${amt}</s>` : amt}${e.balance === null ? '' : `<span class="after">เหลือ ${baht(e.balance)}</span>`}</span></div>
       ${d.status === 'active' && !gone && e.kind !== 'opening' || e.slip_id ? `<div class="entry-actions">
         ${e.slip_id ? `<button type="button" class="secondary small" data-show-slip="${e.slip_id}">ดูสลิป</button>` : ''}
         ${d.status === 'active' && e.status === 'pending' && me.me === d.lender ? `<button type="button" class="small" data-entry-ok="${e.id}">ได้รับแล้ว</button>` : ''}
-        ${d.status === 'active' && !gone && e.kind !== 'opening' ? `<button type="button" class="danger small" data-entry-del="${e.id}" aria-label="ลบ ${esc(e.note ?? DEBT_KIND[e.kind])} ${baht(e.amount)}">ลบ</button>` : ''}</div>` : ''}</li>`
+        ${d.status === 'active' && !gone && e.pays ? `<button type="button" class="secondary small" data-pair="${e.id}">เปลี่ยนเป็นคืนเป็นก้อน</button>` : ''}
+        ${d.status === 'active' ? e.choices.map((x) => `<button type="button" class="secondary small" data-pair="${e.id}" data-item="${x.id}">เป็นคืน${esc(x.label)}</button>`).join('') : ''}
+        ${d.status === 'active' && !gone && e.kind !== 'opening' ? `<button type="button" class="danger small" data-entry-del="${e.id}" aria-label="ลบ ${esc(title)} ${baht(e.amount)}">ลบ</button>` : ''}</div>` : ''}</li>`
     }).join('')}</ul>`
   }).join('')
 }
@@ -698,7 +701,7 @@ async function viewDebt(id) {
     ${active ? `${d.balance > 0 ? `<h2>โอนคืน</h2>
     <form id="debt-qr" class="actions"><input id="qr-amount" aria-label="ยอดที่จะคืน (บาท)" inputmode="decimal" value="${suggest / 100}"><button type="submit" class="secondary">สร้าง QR</button></form>
     <div data-testid="debt-qr"></div>
-    <p class="help">คืนเท่าไรก็ได้ หักจากยอดรวม · โอนแล้วส่งสลิปในกลุ่ม LINE บอทจะหักยอดให้</p>` : ''}
+    <p class="help">คืนเท่าไรก็ได้ หักจากยอดรวม · คืนเท่ารายการที่ยืม ระบบขึ้น "คืนแล้ว" ให้ · โอนแล้วส่งสลิปในกลุ่ม LINE บอทจะหักยอดให้</p>` : ''}
     <details><summary>ลงรายการเอง</summary>
     <form id="debt-entry">
       <label for="kind">ประเภท</label><select id="kind"><option value="borrow">ยืมเพิ่ม</option><option value="repay">คืนเงิน (ไม่มีสลิป)</option></select>
@@ -727,13 +730,14 @@ async function viewDebt(id) {
     }
   }
   $app().addEventListener('click', async (ev) => {
-    const b = /** @type {HTMLElement | null} */ (/** @type {HTMLElement} */ (ev.target).closest('[data-debt],[data-entry-ok],[data-entry-del],[data-show-slip]'))
+    const b = /** @type {HTMLElement | null} */ (/** @type {HTMLElement} */ (ev.target).closest('[data-debt],[data-pair],[data-entry-ok],[data-entry-del],[data-show-slip]'))
     if (!b) return
     if (b.dataset.showSlip) {
       const url = await api.slipImage(Number(b.dataset.showSlip))
       if (url) b.outerHTML = `<img class="slip-img" alt="รูปสลิป" src="${url}">`
       else toast('รูปสลิปถูกลบตามอายุการเก็บแล้ว')
-    } else if (b.dataset.entryOk) await act(() => api.confirmDebtEntry(d.id, Number(b.dataset.entryOk)))
+    } else if (b.dataset.pair) await act(() => api.pairDebtEntry(d.id, Number(b.dataset.pair), b.dataset.item ? Number(b.dataset.item) : null))
+    else if (b.dataset.entryOk) await act(() => api.confirmDebtEntry(d.id, Number(b.dataset.entryOk)))
     else if (b.dataset.entryDel) {
       if (confirm('ลบรายการนี้? ยอดจะเปลี่ยน แต่ยังเห็นรายการที่ขีดฆ่าไว้')) await act(() => api.deleteDebtEntry(d.id, Number(b.dataset.entryDel)))
     } else {

@@ -1,8 +1,9 @@
 // บัญชียืมสะสม (B25–B26): เปิด/ยืนยัน/ปิด · ยืมเพิ่ม/คืน · การ์ดในกลุ่ม · คำสั่ง "ยืม"
 import type { Ctx } from './app.ts'
 import type { Couple, Debt, DebtEntry, Member } from './db/repo.ts'
-import { debtBalance, debtJson } from './domain/debt.js'
+import { debtBalance, debtJson, itemLabel, payable, paysFor } from './domain/debt.js'
 import { loanVisible } from './domain/loan.js'
+import { clip } from './domain/name.js'
 import { addDays } from './domain/time.js'
 import type { Message } from './line/client.ts'
 import { appUrl } from './line/flex.ts'
@@ -38,6 +39,18 @@ export const debtLink = (ctx: Ctx, id: number, label = 'ดูบัญชีย
 /** การ์ดหลังลงรายการ · buttons = ปุ่มแก้ (ไม่ใส่ = "ไม่ใช่ ลบรายการนี้") */
 export function entryCard(ctx: Ctx, members: Member[], e: DebtEntry, buttons: unknown[] = [pb('ไม่ใช่ ลบรายการนี้', `debt:del:${e.id}`)]): Message {
   const d = ctx.repo.debt(e.debt_id)!
+  const rows = ctx.repo.debtEntries(d.id)
+  const item = paysFor(rows, e)
+  const same = e.kind === 'repay' && !item ? payable(rows, e.amount_satang, e.id) : []
+  if (item) {
+    return fixCard(`✓ คืน "${itemLabel(item)}" แล้ว`, [`${bahtShort(e.amount_satang)} ตรงกับรายการที่ยืม`, `${nameOf(members, d.lender)} ให้ ${nameOf(members, d.borrower)} ยืม · ${balanceNow(ctx, d.id)}`],
+      [pb('ไม่ใช่ คืนเป็นก้อน', `debt:lump:${e.id}`), ...buttons, ...debtLink(ctx, d.id)])
+  }
+  if (same.length > 1) {
+    // shortcut: ในแชทเลือกได้ 3 รายการล่าสุด ที่เหลือเลือกในแอป
+    return fixCard('✓ รับคืนเงินยืมแล้ว', [entryText(e), balanceNow(ctx, d.id), 'มีหลายรายการยอดเท่านี้ คืนรายการไหน? (ไม่เลือก = คืนเป็นก้อน)'],
+      [...same.slice(-3).map((x) => pb(clip(`คืน ${itemLabel(x)}`, 20), `debt:pair:${e.id}:${x.id}`)), ...buttons, ...debtLink(ctx, d.id)])
+  }
   return fixCard(e.kind === 'repay' ? '✓ รับคืนเงินยืมแล้ว' : '✓ ลงบัญชียืมแล้ว', [entryText(e), `${nameOf(members, d.lender)} ให้ ${nameOf(members, d.borrower)} ยืม · ${balanceNow(ctx, d.id)}`], [...buttons, ...debtLink(ctx, d.id)])
 }
 
@@ -126,7 +139,7 @@ export async function addEntry(ctx: Ctx, who: Who, id: number, n: { kind: 'borro
   const wait = n.kind === 'repay' && who.member.id !== d.lender
   const e = ctx.repo.addDebtEntry({ debtId: d.id, ...n, status: wait ? 'pending' : 'active', createdBy: who.member.id, createdAt: nowIso(ctx) })
   const msg = wait
-    ? fixCard('คืนเงินยืม (ไม่มีสลิป)', [entryText(e), `รอ${nameOf(who.members, d.lender)}ยืนยันว่าได้รับแล้ว`], [pb('ได้รับแล้ว', `debt:pay:${e.id}`, 'primary'), pb('ไม่ใช่ ลบรายการนี้', `debt:del:${e.id}`), ...debtLink(ctx, d.id)], '#B5651D')
+    ? fixCard('คืนเงินยืม (ไม่มีสลิป)', [entryText(e), ...(e.pays_id ? [`ตรงกับ "${itemLabel(ctx.repo.debtEntry(e.pays_id)!)}"`] : []), `รอ${nameOf(who.members, d.lender)}ยืนยันว่าได้รับแล้ว`], [pb('ได้รับแล้ว', `debt:pay:${e.id}`, 'primary'), pb('ไม่ใช่ ลบรายการนี้', `debt:del:${e.id}`), ...debtLink(ctx, d.id)], '#B5651D')
     : entryCard(ctx, who.members, e)
   await ctx.line.push(who.couple.line_group_id, [msg])
   return { ok: true, debt: d, text: wait ? 'บันทึกแล้ว รอผู้ให้ยืมยืนยัน' : 'บันทึกแล้ว' }
@@ -148,6 +161,24 @@ export function changeEntry(ctx: Ctx, who: Who, entryId: number, how: 'pay' | 'd
   }
   repo.deleteDebtEntry(e.id, who.member.id, nowIso(ctx))
   return { ok: true, debt: d, text: `${who.member.display_name}ลบ "${entryText(e)}" ออกจากบัญชียืมแล้ว · ${balanceNow(ctx, d.id)}` }
+}
+
+/** คืนรายการไหน (paysId) หรือคืนเป็นก้อน (null) · ทั้งสองฝ่ายแก้ได้ ยอดรวมไม่เปลี่ยน */
+export function pairEntry(ctx: Ctx, who: Who, entryId: number, paysId: number | null): DebtResult {
+  const e = ctx.repo.debtEntry(entryId)
+  const d = e && own(ctx, who, e.debt_id)
+  if (!e || !d || e.kind !== 'repay' || e.status === 'deleted') return fail(404, 'ไม่พบรายการคืนเงิน')
+  if (d.status !== 'active') return fail(409, NOT_ACTIVE)
+  const item = paysId === null ? undefined : payable(ctx.repo.debtEntries(d.id), e.amount_satang, e.id).find((x) => x.id === paysId)
+  if (paysId !== null && !item) return fail(409, 'รายการนี้ถูกคืนหรือลบไปแล้ว')
+  if (e.pays_id !== paysId) ctx.repo.setDebtPays(e.id, paysId, who.member.id)
+  return { ok: true, debt: d, text: `${item ? `✓ คืน "${itemLabel(item)}" แล้ว` : 'แก้เป็นคืนเป็นก้อนแล้ว'} (${bahtShort(e.amount_satang)}) · ${balanceNow(ctx, d.id)}` }
+}
+export async function pairEntryFromApp(ctx: Ctx, who: Who, entryId: number, paysId: number | null) {
+  const before = ctx.repo.debtEntry(entryId)?.pays_id
+  const r = pairEntry(ctx, who, entryId, paysId)
+  if (r.ok && before !== paysId) await notify(ctx, who, r.text)
+  return r
 }
 
 /** แบบเดียวกับ changeEntry แต่มาจากแอป → แจ้งกลุ่มด้วย */
@@ -193,12 +224,12 @@ export function debtStatusMessage(ctx: Ctx, who: Who): Message {
   }
 }
 
-/** postback debt:ok|no:<debt id> · debt:pay|del:<entry id> · คืน true ถ้าจัดการแล้ว */
+/** postback debt:ok|no:<debt id> · debt:pay|del|lump:<entry id> · debt:pair:<repay id>:<borrow id> · คืน true ถ้าจัดการแล้ว */
 export async function onDebtPostback(ctx: Ctx, ev: LineEvent, who: Who, data: string) {
-  const m = data.match(/^debt:(ok|no|pay|del):(\d{1,12})$/)
+  const m = data.match(/^debt:(?:(ok|no|pay|del|lump):(\d{1,12})|pair:(\d{1,12}):(\d{1,12}))$/)
   if (!m) return false
-  const id = Number(m[2])
-  const r = m[1] === 'pay' || m[1] === 'del' ? changeEntry(ctx, who, id, m[1]) : answerDebt(ctx, who, id, m[1] === 'ok')
+  const id = Number(m[2] ?? m[3])
+  const r = m[4] || m[1] === 'lump' ? pairEntry(ctx, who, id, m[4] ? Number(m[4]) : null) : m[1] === 'pay' || m[1] === 'del' ? changeEntry(ctx, who, id, m[1]) : answerDebt(ctx, who, id, m[1] === 'ok')
   if (ev.replyToken) await ctx.line.reply(ev.replyToken, [{ type: 'text', text: r.text }])
   return true
 }
