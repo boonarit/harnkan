@@ -251,9 +251,9 @@ report เต็มอยู่ใน vault `claude_ai/projects/harnkan/reports/
 | B22 | ✅ เสร็จ | `2cee49f` |
 | B23 | ✅ เสร็จ | `0730c2b` |
 | B24 | ✅ เสร็จ | `2a502af` |
-| B25 | ✅ เสร็จ (โหมด fake · ยังไม่ deploy) | (ดู CHANGELOG) |
-| B26 | ✅ เสร็จ (โหมด fake · ยังไม่ deploy) | (ดู CHANGELOG) |
-| B27 | ✅ เสร็จ (โหมด fake · ยังไม่ deploy) | (ดู CHANGELOG) |
+| B25 | ✅ เสร็จ (โหมด fake · ยังไม่ deploy) | `1598215` |
+| B26 | ✅ เสร็จ (โหมด fake · ยังไม่ deploy) | `1598215` |
+| B27 | ✅ เสร็จ (โหมด fake · ยังไม่ deploy) | `1598215` |
 
 ครบ B01–B14 ในโหมด fake · เทสต์ 98 ตัวเขียวบน Node 26 (M1) และ Node 22 · `npm run check` ผ่าน · ไม่มีเรื่องติดที่ต้องจด QUESTIONS.md
 
