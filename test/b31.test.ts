@@ -34,6 +34,16 @@ test('โอนยอดตามการ์ดสรุป หลังมี�
   assert.equal(rev.bal(), 725000)
 })
 
+test('แก้บิลย้อนหลังหลังส่งการ์ด: โอนยอดใหม่หรือยอดบนการ์ดใบเก่า → เคลียร์ยอดทั้งคู่ ไม่หักบัญชียืม', async () => {
+  for (const [pay, left] of [[900, 4500], [450, 49500]]) {
+    const t = await afterSummary({}, A_ID)
+    const e = t.repo.expensesByDay(t.couple.id, '2026-09-29')[0]
+    t.repo.updateExpense(e.id, { mode: 'theirs' }, t.a.id, '2026-09-30')
+    await t.slip(B_ID, { amount: pay, ...B_TO_A })
+    assert.deepEqual([t.bal(), t.net()], [680000, left], String(pay))
+  }
+})
+
 test('มีหนี้ผ่อนด้วย: ยอดการ์ดสรุป = เคลียร์ยอด · ค่างวด + ยอดการ์ดสรุป = แยกสองรายการ', async () => {
   const t = await afterSummary({ loan: true }, A_ID)
   await t.slip(B_ID, { amount: 450, ...B_TO_A })

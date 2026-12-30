@@ -81,7 +81,9 @@ test('ข้อ 2: ค่างวดเต็ม → ค่าผ่อน (ย
   assert.match(txt(out), /✓ รับค่าผ่อนงวด 1 แล้ว/)
   assert.match(txt(out), /จ่ายแล้ว 1\/6 งวด/)
   assert.match(txt(out), /คงเหลือ ฿10,500/)
-  assert.ok(tapData(out, 'ลงผิด? แก้ไข'))
+  const menu = await t.tap(B_ID, tapData(out, 'ลงผิด? แก้ไข'))
+  assert.ok(tapData(menu, 'เคลียร์ยอดหารกัน'))
+  assert.ok(tapData(menu, 'ไม่นับสลิปนี้'))
   assert.equal(out.flatMap((o) => o.messages).some((m: any) => m.quickReply), false, 'ไม่ใช้ quick reply')
 
   // ยอดหารกันที่ค้าง = 2,100 พอดี → เคลียร์ยอดชนะ

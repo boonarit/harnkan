@@ -42,11 +42,11 @@ export function owedSplit(ctx: Ctx, couple: Couple, from: Member) {
   return Math.max(0, ms[1].id === from.id ? net : -net)
 }
 
-/** ยอดหารกันที่ from อาจกำลังโอน: ยอดสด หรือยอดบนการ์ดสรุปที่ยังไม่เคลียร์ (มีบิลใหม่หลังสรุปแล้วสองยอดนี้ต่างกัน) */
+/** ยอดหารกันที่ from อาจกำลังโอน: ยอดสด · ยอดสรุปที่ค้างรวมที่แก้ย้อนหลัง · ยอดบนการ์ดใบเดิมก่อนแก้ (การ์ดเก่ายังอยู่ในแชท) */
 export function splitDues(ctx: Ctx, couple: Couple, from: Member) {
   const open = ctx.repo.openSummary(couple.id)
-  const due = open ? ctx.repo.owed(open) * (ctx.repo.members(couple.id)[1].id === from.id ? 1 : -1) : 0
-  return [owedSplit(ctx, couple, from), due].filter((x) => x > 0)
+  const sign = ctx.repo.members(couple.id)[1].id === from.id ? 1 : -1
+  return [owedSplit(ctx, couple, from), ...(open ? [sign * ctx.repo.owed(open), sign * ctx.repo.outstanding(open)] : [])].filter((x) => x > 0)
 }
 
 export const pb = (label: string, data: string, style = 'secondary') => ({ type: 'button', style, height: 'sm', action: { type: 'postback', label, data, displayText: label } })
