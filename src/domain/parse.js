@@ -44,7 +44,7 @@ function notMoney(merchant) {
 }
 const AMOUNT_AT_END = new RegExp(`^(?:(.*?)\\s+)?([${PREFIX_SYM}]?\\d[\\d,]*(?:\\.\\d{1,2})?)\\s*(?:(?:${SUFFIX_ALT})\\.?)?\\s*(${MODE_ALT})?$`)
 const AMOUNT_FIRST = new RegExp(`^([${PREFIX_SYM}]?\\d[\\d,]*(?:\\.\\d{1,2})?)\\s*(?:(?:${SUFFIX_ALT})\\.?(?=\\s|$))?(?:\\s+(.+))?$`)
-const BORROW = /^ยืม(?:เงิน|ตังค์|ตัง)?(?=[\s\d฿])/
+const BORROW = /^(?:ขอ)?ยืม(?:เงิน|ตังค์|ตัง)?(?:หน่อย)?/
 const MODE_PREFIX = new RegExp(`^(${MODE_ALT})\\s+`)
 
 /**

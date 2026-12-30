@@ -4,7 +4,7 @@ import assert from 'node:assert/strict'
 import { runJobs } from '../src/jobs/summary.ts'
 import { runDebtReminders } from '../src/jobs/debtReminders.ts'
 import { A_ID, B_ID } from './helpers/app.ts'
-import { at, debtSetup, str } from './helpers/debt.ts'
+import { at, button, debtSetup, str } from './helpers/debt.ts'
 
 async function setup(opening = 680000) {
   const t = await debtSetup({ now: at('2026-09-29'), opening })
@@ -71,4 +71,13 @@ test('ปิดการ์ด/เปลี่ยนวัน/เปิดให
   t.clock.t = at('2026-10-25', '09:30')
   const r = await runJobs(t.ctx)
   assert.equal(r.debts?.sent, 1)
+})
+
+test('เปิดบัญชีหลังวันสรุป (ยืนยันจริงในกลุ่ม) → ไม่ส่งย้อน เริ่มรอบถัดไป', async () => {
+  const t = await debtSetup({ now: at('2026-10-05'), active: false })
+  await t.api(async (call) => void (await call(A_ID, 'POST', '/api/debts', { lender: t.a.id, opening: 680000 })))
+  await t.tap(B_ID, button(t.line.take(), 'ยืนยัน'))
+  assert.equal((await runDebtReminders(t.ctx)).sent, 0)
+  t.clock.t = at('2026-11-01')
+  assert.equal((await runDebtReminders(t.ctx)).sent, 1)
 })

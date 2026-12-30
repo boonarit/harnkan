@@ -167,6 +167,8 @@ test('เดโม: ยืมเพิ่ม คืน ลบ ใช้โดเ
   assert.equal(back.debt.balance, 430000)
   assert.equal(back.debt.entries[0].status, 'deleted')
   await assert.rejects(api.addDebtEntry(d.id, { kind: 'repay', amount: 430001 }))
+  await api.debtAction(d.id, 'close')
+  assert.equal((await api.createDebt({ lender: 1, opening: 0, target: null })).debt.status, 'active', 'เดโมข้ามขั้นยืนยัน')
 })
 
 test('แอปจริง: ApiAdapter ครบวงจรกับ server จริง', async () => {
