@@ -12,6 +12,7 @@ import { nudge, onboardCard } from './onboard.ts'
 import { dupNote } from './dup.ts'
 import { carrySummary } from './settle.ts'
 import { onWipePostback, startWipe } from './wipe.ts'
+import { borrowMessage, changeEntry, debtStatusMessage, onDebtPostback } from './debt.ts'
 import { loanStatusMessage, onLoanPostback } from './loan.ts'
 
 type Who = { couple: Couple; member: Member; members: Member[] }
@@ -25,6 +26,7 @@ export const HELP = [
   '• ส่งรูปสลิป/ใบเสร็จ → อ่านยอดให้',
   '• "สรุป" ดูยอดตอนนี้ · "ยกเลิก" ลบรายการล่าสุดของคุณ (รวมการโอน)',
   '• "ตั้งค่า" ดูเช็กลิสต์ตั้งค่า · "แอป" เปิดแอป · "ผ่อน" ดูรายการผ่อน',
+  '• "ยืม 500 ค่ายา" → ลงบัญชียืมสะสม · "ยืม" ดูยอดคงเหลือ',
   '• "ตั้งชื่อ ส้ม" เปลี่ยนชื่อที่บอทใช้เรียกคุณ',
   '• ทุกวันตามเวลาสรุป (ค่าเริ่ม 21:00 แก้ในแอป) สรุปยอดโอนเดียว + QR พร้อมเพย์',
 ].join('\n')
@@ -80,6 +82,7 @@ async function onText(ctx: Ctx, ev: LineEvent, who: Who) {
     }
     if (await needPartner(ctx, ev, who)) return
     if (intent.command === 'loan') return void (ev.replyToken && (await ctx.line.reply(ev.replyToken, [loanStatusMessage(ctx, who)])))
+    if (intent.command === 'debt') return void (ev.replyToken && (await ctx.line.reply(ev.replyToken, [debtStatusMessage(ctx, who)])))
     if (intent.command === 'summary') {
       const l = repo.ledger(who.couple.id, day)
       const extra = l.carriedIn ? `\nยอดยกมา ${formatBaht(l.carriedIn)}` : ''
@@ -88,6 +91,7 @@ async function onText(ctx: Ctx, ev: LineEvent, who: Who) {
     if (intent.command === 'undo') {
       const last = repo.lastRecordBy(who.couple.id, who.member.id)
       if (!last) return replyText(ctx, ev, 'ยังไม่มีรายการของคุณให้ยกเลิก')
+      if (last.entity === 'debt_entry') return replyText(ctx, ev, changeEntry(ctx, who, last.row.id, 'del').text)
       let what: string
       if (last.entity === 'expense') {
         repo.deleteExpense(last.row.id, who.member.id, day)
@@ -104,6 +108,7 @@ async function onText(ctx: Ctx, ev: LineEvent, who: Who) {
   }
 
   if (await needPartner(ctx, ev, who)) return
+  if (intent.kind === 'borrow') return void (ev.replyToken && (await ctx.line.reply(ev.replyToken, [borrowMessage(ctx, who, intent.amount, intent.note)])))
   const treater = intent.treatName ? who.members.find((m) => m.display_name === intent.treatName) : undefined
   const { mode, treatedBy } = treater ? treatSplit(treater.id, who.member.id) : { mode: intent.mode ?? modeFor(intent.forName, who.member, who.members, who.couple.default_split), treatedBy: null }
   const e = repo.createExpense({
@@ -117,6 +122,7 @@ async function onPostback(ctx: Ctx, ev: LineEvent, who: Who) {
   const data = ev.postback?.data ?? ''
   if (await onSlipPostback(ctx, ev, who, data)) return
   if (await onLoanPostback(ctx, ev, who, data)) return
+  if (await onDebtPostback(ctx, ev, who, data)) return
   const wipe = onWipePostback(ctx, who.couple, who.member.id, data)
   if (wipe) return void (ev.replyToken && (await ctx.line.reply(ev.replyToken, wipe)))
   const carry = data.match(/^carry:(\d+)$/)

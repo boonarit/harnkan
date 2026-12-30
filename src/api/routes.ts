@@ -18,6 +18,8 @@ import { DUP_WINDOW_MINUTES } from '../dup.ts'
 import { wipedMessages, wipeWithBackup } from '../wipe.ts'
 import { handleLoanApi } from './loans.ts'
 import { visibleLoans } from '../loan.ts'
+import { visibleDebts } from '../debt.ts'
+import { handleDebtApi } from './debts.ts'
 
 export const API_MAX_BYTES = 16 * 1024
 
@@ -133,9 +135,11 @@ export async function handleApi(ctx: Ctx, req: IncomingMessage, res: ServerRespo
   let m: RegExpMatchArray | null
 
   if (M === 'GET' && p === '/api/me') {
-    return send(res, 200, { me: a.member.id, couple_id: a.couple.id, members: a.members.map(memberJson), settings: settingsJson(a.couple, ctx.cfg), today, has_loans: visibleLoans(ctx, a.couple.id).length > 0 }), true
+    return send(res, 200, { me: a.member.id, couple_id: a.couple.id, members: a.members.map(memberJson), settings: settingsJson(a.couple, ctx.cfg), today, has_loans: visibleLoans(ctx, a.couple.id).length > 0,
+      has_debts: visibleDebts(ctx, a.couple.id).length > 0, debt_lender: repo.activeDebt(a.couple.id)?.lender ?? null }), true
   }
   if (await handleLoanApi(ctx, a, req, res, p)) return true
+  if (await handleDebtApi(ctx, a, req, res, url)) return true
   if (M === 'GET' && p === '/api/today') {
     const l = repo.ledger(a.couple.id, today)
     return send(res, 200, {
@@ -180,11 +184,11 @@ export async function handleApi(ctx: Ctx, req: IncomingMessage, res: ServerRespo
     fixSlip(ctx, a, s, 'count', a.member.id)
     return send(res, 200, { net: repo.ledger(a.couple.id, today).net }), true
   }
-  // B23: ย้ายสลิปเดิม เคลียร์ยอด ↔ ค่าผ่อน (รวมสลิปที่ไม่นับ/รอเลือก) · audit อยู่ใน repo
-  if (M === 'POST' && (m = p.match(/^\/api\/slips\/(\d{1,12})\/(loan|unloan)$/))) {
+  // B23/B26: ย้ายสลิปเดิม เคลียร์ยอด ↔ ค่าผ่อน ↔ บัญชียืม (รวมสลิปที่ไม่นับ/รอเลือก) · audit อยู่ใน repo
+  if (M === 'POST' && (m = p.match(/^\/api\/slips\/(\d{1,12})\/(loan|unloan|debt)$/))) {
     const s = repo.slip(Number(m[1]))
     if (!s || s.couple_id !== a.couple.id || !s.amount_satang || s.ignored === 2) throw new HttpError(404, 'ไม่พบสลิป')
-    const [msg] = fixSlip(ctx, a, s, m[2] as 'loan' | 'unloan', a.member.id)
+    const [msg] = fixSlip(ctx, a, s, m[2] as 'loan' | 'unloan' | 'debt', a.member.id)
     if (msg.type === 'text') throw new HttpError(409, String(msg.text)) // สำเร็จ = การ์ด · ไม่สำเร็จ = ข้อความบอกเหตุผล
     return send(res, 200, { net: repo.ledger(a.couple.id, today).net }), true
   }

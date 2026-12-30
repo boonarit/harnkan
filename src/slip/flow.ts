@@ -17,6 +17,8 @@ import { readSlipQr } from './qr.ts'
 import { saveSlipImage } from './store.ts'
 import { log } from '../log.ts'
 import type { SlipAi } from './vision.ts'
+import { debtFor, debtSlipReply, recordDebtSlip } from './debtslip.ts'
+import type { SettleFix } from './loanslip.ts'
 import { addSlipPayment, askCard, LOAN_ASK, loanFor, loanPaidCard, loanSlipReply, reverseLoan, settleCard } from './loanslip.ts'
 
 type Who = { couple: Couple; member: Member; members: Member[] }
@@ -89,7 +91,7 @@ export async function onImage(ctx: Ctx, ev: LineEvent, who: Who): Promise<Slip |
   // B23: สลิปค่าผ่อน (ผู้ผ่อน → ผู้ให้ยืม) ระหว่างหนี้ active ไม่ถามสลิปเก่า · ใช้เวลาบนสลิปเป็นวันจ่าย
   if (c.kind === 'stale') {
     const loose = classify(ai, who.member, who.members)
-    if (loanFor(ctx, who.couple.id, loose)) c = loose
+    if (loanFor(ctx, who.couple.id, loose) || debtFor(ctx, who.couple.id, loose)) c = loose
   }
   log.info('slip_classified', { slip: slip.id, rule: 'rule' in c ? c.rule : c.kind, pending: c.kind === 'stale' })
   if (c.kind === 'ignore' && !qr) {
@@ -140,9 +142,16 @@ function slipExpenseReply(ctx: Ctx, who: Who, e: Expense, rule: string | null, t
   const members = ctx.repo.members(who.couple.id)
   const card = expenseCard(e, members, ctx.repo.ledger(who.couple.id, e.day).net, title, appUrl(ctx.cfg.liffId, `/e/${e.id}`))
   const qr = card.quickReply as { items: unknown[] }
+  if (ctx.repo.activeDebt(who.couple.id)?.lender === e.paid_by) qr.items.push(btn('ลงบัญชียืม', `fix:${e.slip_id}:debt`))
   qr.items.push(btn('ไม่นับ', `fix:${e.slip_id}:ignore`))
   if (rule === 'person') qr.items.push(btn('เป็นเคลียร์ยอด', `fix:${e.slip_id}:settle`))
   return [card, ...nudge(ctx, who.couple, members, e.day)]
+}
+
+/** ปุ่มแก้บนการ์ดเคลียร์ยอด ตามหนี้ที่ active และทิศการโอน · ว่าง = ไม่มีหนี้ ใช้ข้อความเดิม */
+function settleFixes(ctx: Ctx, coupleId: number, c: Classified | null): SettleFix[] {
+  const d = debtFor(ctx, coupleId, c)
+  return [...(loanFor(ctx, coupleId, c) ? ['loan' as const] : []), ...(reverseLoan(ctx, coupleId, c) ? ['reverse' as const] : []), ...(d ? [d.kind] : [])]
 }
 
 function settlementReply(ctx: Ctx, who: Who, slipId: number, text: string): Message[] {
@@ -168,9 +177,12 @@ export function finalizeSlip(ctx: Ctx, who: Who, slip: Slip, amount: number): Me
   const c = ai ? classify({ ...ai, amount: amount / 100 }, poster, who.members) : null
   if (c?.kind === 'settlement') {
     const loan = loanFor(ctx, who.couple.id, c)
-    if (loan) return loanSlipReply(ctx, who, repo.slip(slip.id)!, loan, c, amount, ai, poster.id)
+    const debt = debtFor(ctx, who.couple.id, c)
+    if (loan) return loanSlipReply(ctx, who, repo.slip(slip.id)!, loan, c, amount, ai, poster.id, debt?.debt)
+    const fixes = settleFixes(ctx, who.couple.id, c)
+    if (debt) return debtSlipReply(ctx, who, repo.slip(slip.id)!, debt, c, amount, ai, poster.id, fixes)
     const text = recordSettlement(ctx, who.couple, c.from, c.to, amount, slip.id, poster.id)
-    return reverseLoan(ctx, who.couple.id, c) ? [settleCard(text, slip.id, 'reverse')] : settlementReply(ctx, who, slip.id, text)
+    return fixes.length ? [settleCard(text, slip.id, fixes)] : settlementReply(ctx, who, slip.id, text)
   }
   if (c?.kind === 'self') {
     repo.updateSlip(slip.id, { ignored: 1, kind: 'unknown' })
@@ -185,11 +197,11 @@ export function finalizeSlip(ctx: Ctx, who: Who, slip: Slip, amount: number): Me
   return [card, ...dupNote(ctx, who.couple, e), ...rest]
 }
 
-export type FixOp = 'today' | 'ignore' | 'count' | 'notsettle' | 'settle' | 'half' | 'mine' | 'theirs' | 'loan' | 'unloan' | 'split'
+export type FixOp = 'today' | 'ignore' | 'count' | 'notsettle' | 'settle' | 'half' | 'mine' | 'theirs' | 'loan' | 'unloan' | 'split' | 'debt'
 
 /**
  * แก้สลิปแตะเดียว (ปุ่มในแชท และ "นับ" จากแอป) · สลิปมี expense หรือ settlement อย่างมากหนึ่งอย่าง
- * + ค่าผ่อน (loan_payments) ได้อีกหนึ่ง (B23: ค่างวด + ยอดหารกันจากสลิปเดียว)
+ * + ค่าผ่อน (loan_payments) ได้อีกหนึ่ง (B23: ค่างวด + ยอดหารกันจากสลิปเดียว) · หรือเป็นรายการในบัญชียืมอย่างเดียว (B26)
  * คืนข้อความที่จะ reply
  */
 export function fixSlip(ctx: Ctx, who: Who, slip: Slip, op: FixOp, actor: number): Message[] {
@@ -207,7 +219,13 @@ export function fixSlip(ctx: Ctx, who: Who, slip: Slip, op: FixOp, actor: number
   log.info('slip_fix', { slip: slip.id, op, member: actor })
   const lp = repo.loanPaymentOfSlip(slip.id)
   const at = new Date(ctx.now()).toISOString()
-  const dropLoan = () => void (lp && repo.deleteLoanPayment(lp.id, actor, at))
+  const de = repo.debtEntryOfSlip(slip.id)
+  if (de && repo.debt(de.debt_id)!.status !== 'active') return text('สลิปนี้อยู่ในบัญชียืมที่ปิดไปแล้ว')
+  /** ถอดจากหนี้ทุกชนิด (ค่าผ่อน / บัญชียืม) */
+  const dropLoan = () => {
+    if (lp) repo.deleteLoanPayment(lp.id, actor, at)
+    if (de) repo.deleteDebtEntry(de.id, actor, at)
+  }
   const dropRec = () => {
     if (rec?.entity === 'expense') repo.deleteExpense(rec.row.id, actor, day)
     else if (rec?.entity === 'settlement') repo.deleteSettlement(rec.row.id, actor, day)
@@ -229,6 +247,21 @@ export function fixSlip(ctx: Ctx, who: Who, slip: Slip, op: FixOp, actor: number
   }
   if (stalePending && op !== 'ignore') return text('ตอบก่อนว่าจะนับสลิปนี้ไหม')
 
+  if (op === 'debt') {
+    const d = repo.activeDebt(who.couple.id)
+    if (!d) return text('ยังไม่ได้เปิดบัญชียืมสะสม')
+    if (de) return text('สลิปนี้อยู่ในบัญชียืมแล้ว')
+    const value = rec?.entity === 'expense' ? rec.row.amount_satang : amount // รายการร้านที่แก้ยอดแล้วใช้ยอดที่แก้
+    if (!value) return text('สลิปนี้ไม่มียอด')
+    const between = debtFor(ctx, who.couple.id, c)
+    if (!between && (rec?.entity === 'expense' ? rec.row.paid_by : poster.id) !== d.lender) return text('ลงบัญชียืมได้เฉพาะสลิปที่ผู้ให้ยืมเป็นคนจ่าย')
+    const shop = between ? null : rec?.entity === 'expense' ? rec.row.merchant : c?.kind === 'expense' ? c.merchant : 'สลิป'
+    dropRec()
+    dropLoan()
+    unask()
+    repo.updateSlip(slip.id, { status: 'done', ignored: 0 })
+    return [recordDebtSlip(ctx, who, slip, between ?? { debt: d, kind: 'borrow' }, value, ai, actor, shop)]
+  }
   if (op === 'loan') {
     const l = repo.activeLoan(who.couple.id)
     if (!l) return text('ไม่มีรายการผ่อนที่ใช้อยู่')
@@ -247,9 +280,9 @@ export function fixSlip(ctx: Ctx, who: Who, slip: Slip, op: FixOp, actor: number
     const l = repo.loan(lp.loan_id)!
     dropLoan()
     if (rec?.entity === 'settlement') repo.deleteSettlement(rec.row.id, actor, day)
-    if (op === 'split') return [askCard(ctx, who, repo.slip(slip.id)!, l, amount)]
+    if (op === 'split') return [askCard(ctx, who, repo.slip(slip.id)!, amount, l, debtFor(ctx, who.couple.id, c)?.debt)]
     const t = recordSettlement(ctx, who.couple, repo.member(l.borrower)!, repo.member(l.lender)!, amount, slip.id, actor)
-    return [settleCard(t, slip.id, 'loan')]
+    return [settleCard(t, slip.id, settleFixes(ctx, who.couple.id, c))]
   }
 
   if (op === 'ignore') {
@@ -274,7 +307,8 @@ export function fixSlip(ctx: Ctx, who: Who, slip: Slip, op: FixOp, actor: number
     unask()
     const to = members.find((m) => m.id !== from.id)!
     const t = recordSettlement(ctx, who.couple, from, to, amount, slip.id, actor)
-    return loanFor(ctx, who.couple.id, c) ? [settleCard(t, slip.id, 'loan')] : settlementReply(ctx, who, slip.id, t)
+    const fixes = settleFixes(ctx, who.couple.id, c)
+    return fixes.length ? [settleCard(t, slip.id, fixes)] : settlementReply(ctx, who, slip.id, t)
   }
   // count / half / mine / theirs → เป็นค่าใช้จ่าย
   const mode: SplitMode = op === 'count' ? who.couple.default_split : op
@@ -300,7 +334,7 @@ export function fixSlip(ctx: Ctx, who: Who, slip: Slip, op: FixOp, actor: number
 
 /** postback slip:<id>:ok|edit และ fix:<id>:<op> · คืน true ถ้าจัดการแล้ว */
 export async function onSlipPostback(ctx: Ctx, ev: LineEvent, who: Who, data: string) {
-  const f = data.match(/^fix:(\d+):(today|ignore|count|notsettle|settle|half|mine|theirs|loan|unloan|split)$/)
+  const f = data.match(/^fix:(\d+):(today|ignore|count|notsettle|settle|half|mine|theirs|loan|unloan|split|debt)$/)
   if (f) {
     const slip = ctx.repo.slip(Number(f[1]))
     if (!slip || slip.couple_id !== who.couple.id) return true

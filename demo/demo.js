@@ -79,13 +79,31 @@ async function say(text) {
       return void botText(`ยอดตอนนี้: ${netSentence(t.net, ms)} ${t.net ? baht(Math.abs(t.net)) : ''}\n(${t.expenses.length} รายการวันนี้)`)
     }
     if (intent.command === 'undo') {
-      const last = (await api.today()).expenses.filter((e) => e.created_by === speaker).at(-1)
+      const t = await api.today()
+      const last = t.expenses.filter((e) => e.created_by === speaker).at(-1)
+      const debt = (await api.debts()).debts.find((x) => x.status === 'active')
+      const lent = debt?.entries.find((e) => e.created_by === speaker && e.status === 'active' && e.kind !== 'opening' && e.date === t.day)
+      if (debt && lent && lent.id > (last?.id ?? 0)) {
+        const r = await api.deleteDebtEntry(debt.id, lent.id)
+        return void botText(`ลบออกจากบัญชียืมแล้ว · คงเหลือ ${baht(r.debt.balance)}`)
+      }
       if (!last) return void botText('ยังไม่มีรายการของคุณให้ยกเลิก')
       await api.deleteExpense(last.id)
       botText(`ลบ "${last.merchant} ${baht(last.amount)}" แล้ว`)
       return updateHead()
     }
+    if (intent.command === 'debt') {
+      const d = (await api.debts()).debts.find((x) => x.status === 'active')
+      return void botText(d ? `บัญชียืมสะสม\n${nameOf(d.lender)} ให้ ${nameOf(d.borrower)} ยืม · คงเหลือ ${baht(d.balance)}` : 'ยังไม่ได้เปิดบัญชียืมสะสม')
+    }
     return void botText('เดโมไม่รองรับคำสั่งนี้')
+  }
+  if (intent.kind === 'borrow') {
+    const open = (await api.debts()).debts.find((x) => x.status === 'active')
+    if (!open) return void botText('ยังไม่ได้เปิดบัญชียืมสะสม จึงยังไม่ได้จด')
+    const { debt: d } = await api.addDebtEntry(open.id, { kind: 'borrow', amount: intent.amount, note: intent.note, created_by: speaker })
+    botText(`✓ ลงบัญชียืมแล้ว\nยืมเพิ่ม ${baht(intent.amount)}${intent.note ? ` · ${intent.note}` : ''}\n${nameOf(d.lender)} ให้ ${nameOf(d.borrower)} ยืม · คงเหลือ ${baht(d.balance)}`)
+    return updateHead()
   }
   const owner = ms.find((m) => m.display_name === intent.forName)
   const treater = ms.find((m) => m.display_name === intent.treatName)

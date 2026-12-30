@@ -1,7 +1,7 @@
 // @ts-check
 // router + หน้าจอทั้งหมด (ES module ธรรมดา ไม่มี framework)
 import { baht, chipToMode, chipTreatedBy, esc, modeLabel, modeToChip, monthGrid, netSentence, parseAmount, preview, shiftMonth, thaiDate, thaiMonth, WEEKDAYS } from './format.js'
-import { SUMMARY_EVERY_MIN } from '#domain/time.js'
+import { bangkokDate, SUMMARY_EVERY_MIN } from '#domain/time.js'
 
 /** @typedef {import('./data/adapter.js').ApiAdapter | import('./data/adapter.js').LocalAdapter} Adapter */
 
@@ -48,17 +48,19 @@ function settlementRow(s) {
     <span class="main"><span class="title">${name(s.from)} โอนให้ ${name(s.to)}</span><span class="meta">${tag}</span></span>
     <span class="amt">${baht(s.amount)}</span>
     ${s.slip_id && me.has_loans ? `<button type="button" class="secondary small" data-loan-slip="${s.slip_id}">เป็นค่าผ่อน</button>` : ''}
+    ${s.slip_id && me.debt_lender ? `<button type="button" class="secondary small" data-debt-slip="${s.slip_id}">บัญชียืม</button>` : ''}
     <button type="button" class="danger small" data-del-settlement="${s.id}" aria-label="ลบ ${tag} ${baht(s.amount)}">ลบ</button></div></li>`
 }
 
 /** กดลบการโอน (ถามยืนยัน) · ใช้ทั้งหน้าวันนี้และประวัติ */
 function onSettlementDelete(root, after) {
   root.addEventListener('click', async (ev) => {
-    const ls = /** @type {HTMLElement | null} */ (/** @type {HTMLElement} */ (ev.target).closest('[data-loan-slip]'))
+    const ls = /** @type {HTMLElement | null} */ (/** @type {HTMLElement} */ (ev.target).closest('[data-loan-slip],[data-debt-slip]'))
     if (ls) {
       try {
-        await api.loanSlip(Number(ls.dataset.loanSlip))
-        toast('ย้ายเป็นค่าผ่อนแล้ว')
+        if (ls.dataset.debtSlip) await api.debtSlip(Number(ls.dataset.debtSlip))
+        else await api.loanSlip(Number(ls.dataset.loanSlip))
+        toast(ls.dataset.debtSlip ? 'ย้ายเข้าบัญชียืมแล้ว' : 'ย้ายเป็นค่าผ่อนแล้ว')
         await after()
       } catch (e) {
         showError(/** @type {Error} */ (e).message)
@@ -97,6 +99,7 @@ async function viewToday() {
       <span class="main"><span class="title">${esc(s.label)}</span><span class="meta">${name(s.member_id)}ส่ง · ไม่นับเข้ายอด</span></span>
       <span class="amt">${baht(s.amount)}</span><button type="button" class="secondary small" data-count="${s.id}">นับ</button>
       ${me.has_loans ? `<button type="button" class="secondary small" data-loan-slip="${s.id}">ค่าผ่อน</button>` : ''}
+      ${me.debt_lender ? `<button type="button" class="secondary small" data-debt-slip="${s.id}">บัญชียืม</button>` : ''}
       <button type="button" class="danger small" data-dismiss="${s.id}" aria-label="ลบสลิป ${baht(s.amount)}">ลบ</button></div></li>`).join('')}</ul>` : ''}
     <a class="btn fab" href="#/add">＋ เพิ่มรายการ</a>`
   onSettlementDelete($app(), route) // route() สร้าง #app ใหม่ กัน listener ซ้อน
@@ -222,6 +225,23 @@ async function viewDetail(id) {
   info.className = 'muted'
   info.textContent = `วันที่ ${thaiDate(e.day)} · ที่มา: ${{ text: 'พิมพ์ในแชท', slip: 'สลิป', manual: 'เพิ่มในแอป' }[e.source] ?? e.source} · แก้ไข ${audit.filter((a) => a.action === 'update').length} ครั้ง`
   $app().append(info)
+  if (e.slip_id && e.paid_by === me.debt_lender) {
+    const b = document.createElement('button')
+    b.type = 'button'
+    b.className = 'secondary'
+    b.textContent = 'ย้ายทั้งก้อนเข้าบัญชียืม'
+    b.addEventListener('click', async (ev) => {
+      ev.stopPropagation() // ไม่ให้ฟอร์มแก้รายการรับคลิกนี้
+      try {
+        await api.debtSlip(e.slip_id)
+        toast('ย้ายเข้าบัญชียืมแล้ว')
+        location.hash = '#/'
+      } catch (err) {
+        showError(/** @type {Error} */ (err).message)
+      }
+    })
+    $app().append(b)
+  }
   if (e.slip_id) {
     const url = await api.slipImage(e.slip_id)
     if (url) {
@@ -372,6 +392,9 @@ async function viewSettings() {
     <h2>ผ่อน</h2>
     <p class="muted">ติดตามการยืมเงินที่ผ่อนคืนเป็นงวด · แยกจากยอดหารกันรายวัน</p>
     <a class="btn secondary" href="${me.has_loans ? '#/loans' : '#/loans/new'}">${me.has_loans ? 'ดูรายการผ่อน' : '+ เพิ่มรายการผ่อน'}</a>
+    <h2>บัญชียืมสะสม</h2>
+    <p class="muted">ยืมเรื่อยๆ แล้วคืนเป็นก้อน ไม่มีงวด · สรุปให้ทุกเดือน</p>
+    <a class="btn secondary" href="${me.has_debts ? '#/loans' : '#/debts/new'}">${me.has_debts ? 'ดูบัญชียืมสะสม' : '+ เปิดบัญชียืมสะสม'}</a>
     <section class="danger-zone" aria-labelledby="danger-h">
       <h2 id="danger-h">โซนอันตราย</h2>
       <p>ลบข้อมูลทั้งหมดของกลุ่มนี้: รายการ การโอน สลิป รูป และประวัติ · ระบบสำรอง DB ก่อนลบ แต่ในแอป<b>ย้อนกลับไม่ได้</b></p>
@@ -429,8 +452,14 @@ const ITEM_STATUS = { paid: 'จ่ายแล้ว', partial: 'ยังไ�
 const itemNote = (it) => it.status === 'paid' ? `จ่าย ${thaiDate(it.paid_on)}` : it.status === 'partial' ? `ขาดอีก ${baht(it.missing)}` : ITEM_STATUS[it.status]
 
 async function viewLoans() {
-  const { loans } = await api.loans()
-  $app().innerHTML = `<h1>ผ่อน</h1>
+  const [{ loans }, { debts }] = await Promise.all([api.loans(), api.debts()])
+  const open = debts.some((d) => d.status === 'draft' || d.status === 'active')
+  $app().innerHTML = `<h1>บัญชียืมสะสม</h1>
+    ${debts.length ? `<ul class="list" data-testid="debts">${debts.map((d) => `<li><a class="row" href="#/debts/${d.id}">
+      <span class="main"><span class="title">${name(d.lender)} ให้ ${name(d.borrower)} ยืม</span><span class="meta">${DEBT_STATUS[d.status]}${d.status === 'active' ? ` · สรุปทุกวันที่ ${d.remind_day}` : ''}</span></span>
+      <span class="amt">${baht(d.balance)}</span></a></li>`).join('')}</ul>` : ''}
+    ${open ? '' : '<div class="actions"><a class="btn secondary" href="#/debts/new">+ เปิดบัญชียืมสะสม</a></div>'}
+    <h1>ผ่อน</h1>
     ${loans.length ? `<ul class="list" data-testid="loans">${loans.map((l) => `<li><a class="row" href="#/loans/${l.id}">
       <span class="main"><span class="title">${esc(l.title)}</span><span class="meta">${name(l.lender)} ให้ ${name(l.borrower)} ยืม · ${LOAN_STATUS[l.status]} · ${l.paid_count}/${l.count} งวด</span></span>
       <span class="amt">${baht(l.remaining)}</span></a></li>`).join('')}</ul>` : '<p class="muted">ยังไม่มีรายการผ่อน</p>'}
@@ -584,12 +613,158 @@ async function viewInstallment(id, n) {
   }
 }
 
+// ---------- หน้า: บัญชียืมสะสม (B25) ----------
+const DEBT_STATUS = { draft: 'รอยืนยัน', active: 'ใช้อยู่', closed: 'ปิดแล้ว', cancelled: 'ยกเลิก' }
+const DEBT_KIND = { opening: 'ยอดยกมา', borrow: 'ยืมเพิ่ม', repay: 'คืนเงิน' }
+const val = (id) => /** @type {HTMLInputElement} */ ($app().querySelector(`#${id}`)).value.trim()
+/** ช่องเงินที่เว้นว่างได้ · ว่าง = null · ผิดรูป = -1 (server ปฏิเสธ) */
+const optAmount = (id) => (val(id) ? parseAmount(val(id)) ?? -1 : null)
+const debtSettingsFields = (day, target) => `
+      <label for="remind_day">สรุปในกลุ่มทุกวันที่</label><input id="remind_day" type="number" min="1" max="31" required value="${day}" aria-describedby="remind_day-help">
+      <p class="help" id="remind_day-help">เช่น วันเงินเดือนออก · เดือนที่สั้นกว่าใช้วันสุดท้ายของเดือน</p>
+      <label for="target">เป้าคืนต่อเดือน (บาท) ไม่บังคับ</label><input id="target" inputmode="decimal" value="${target ? target / 100 : ''}">`
+
+function viewDebtForm() {
+  const [m0, m1] = me.members
+  $app().innerHTML = `<h1>เปิดบัญชียืมสะสม</h1>
+    <form id="debt-form">
+      <label>ใครให้ยืม</label>
+      <div class="chips" role="group" aria-label="ใครให้ยืม">
+        ${[m0, m1].map((m, i) => `<button type="button" class="chip p${i}" data-lender="${m.id}" aria-pressed="${i === 0}">${esc(m.display_name)}</button>`).join('')}
+      </div>
+      <label for="opening">ยอดที่ค้างอยู่ตอนนี้ (บาท)</label><input id="opening" inputmode="decimal" value="0" aria-describedby="opening-help">
+      <p class="help" id="opening-help">ตกลงยอดกันก่อน อีกฝ่ายจะเห็นยอดนี้ตอนกดยืนยันในกลุ่ม LINE</p>
+      ${debtSettingsFields(1, null)}
+      <div class="actions"><button type="submit">สร้างและส่งให้ยืนยัน</button></div>
+    </form>`
+  let lender = m0.id
+  $app().addEventListener('click', (ev) => {
+    const b = /** @type {HTMLElement | null} */ (/** @type {HTMLElement} */ (ev.target).closest('[data-lender]'))
+    if (!b) return
+    lender = Number(b.dataset.lender)
+    $app().querySelectorAll('[data-lender]').forEach((x) => x.setAttribute('aria-pressed', String(x === b)))
+  })
+  $app().querySelector('#debt-form')?.addEventListener('submit', async (ev) => {
+    ev.preventDefault()
+    try {
+      const r = await api.createDebt({ lender, opening: parseAmount(val('opening') || '0') ?? -1, remind_day: Number(val('remind_day')), target: optAmount('target') })
+      toast(r.message)
+      me = await api.me()
+      location.hash = `#/debts/${r.debt.id}`
+    } catch (e) {
+      showError(/** @type {Error} */ (e).message)
+    }
+  })
+}
+
+/** รายการจัดกลุ่มตามเดือน พร้อมยอดยืม/คืนของเดือนและยอดคงเหลือหลังแต่ละรายการ */
+function debtEntries(d) {
+  const months = [...new Set(d.entries.map((e) => e.date.slice(0, 7)))].sort().reverse()
+  return months.map((mo) => {
+    const rows = d.entries.filter((e) => e.date.startsWith(mo))
+    const sum = (k) => rows.filter((e) => e.kind === k && e.status === 'active').reduce((s, e) => s + e.amount, 0)
+    return `<h2>${thaiMonth(mo)}</h2><p class="muted">ยืม ${baht(sum('borrow'))} · คืน ${baht(sum('repay'))}</p>
+    <ul class="list">${rows.map((e) => {
+      const gone = e.status === 'deleted'
+      const amt = `${e.kind === 'repay' ? '−' : '+'}${baht(e.amount)}`
+      return `<li><div class="row${gone ? ' gone' : ''}">
+      <span class="main"><span class="title">${gone ? '<s>' : ''}${esc(e.note ?? DEBT_KIND[e.kind])}${gone ? '</s>' : ''}</span>
+        <span class="meta">${thaiDate(e.date)} · ${e.note ? `${DEBT_KIND[e.kind]} · ` : ''}${name(e.created_by)}บันทึก${gone ? ` · ${name(e.deleted_by)}ลบ` : e.status === 'pending' ? ' · รอผู้ให้ยืมยืนยัน' : ''}</span></span>
+      <span class="amt">${gone ? `<s>${amt}</s>` : amt}${e.balance === null ? '' : `<span class="after">เหลือ ${baht(e.balance)}</span>`}</span></div>
+      ${d.status === 'active' && !gone && e.kind !== 'opening' || e.slip_id ? `<div class="entry-actions">
+        ${e.slip_id ? `<button type="button" class="secondary small" data-show-slip="${e.slip_id}">ดูสลิป</button>` : ''}
+        ${d.status === 'active' && e.status === 'pending' && me.me === d.lender ? `<button type="button" class="small" data-entry-ok="${e.id}">ได้รับแล้ว</button>` : ''}
+        ${d.status === 'active' && !gone && e.kind !== 'opening' ? `<button type="button" class="danger small" data-entry-del="${e.id}" aria-label="ลบ ${esc(e.note ?? DEBT_KIND[e.kind])} ${baht(e.amount)}">ลบ</button>` : ''}</div>` : ''}</li>`
+    }).join('')}</ul>`
+  }).join('')
+}
+
+/** @param {number} id */
+async function viewDebt(id) {
+  const { debt: d } = await api.debt(id)
+  const active = d.status === 'active'
+  const p = d.period
+  const suggest = Math.min(d.target ?? d.balance, d.balance)
+  $app().innerHTML = `<h1>บัญชียืมสะสม</h1>
+    <section class="hero" aria-label="ยอดคงเหลือ">
+      <div class="label">${name(d.lender)} ให้ ${name(d.borrower)} ยืม · ${DEBT_STATUS[d.status]}</div>
+      <div class="big" data-testid="debt-balance">${baht(Math.abs(d.balance))}</div>
+      <div class="who">${d.balance < 0 ? 'คืนเกิน' : 'คงเหลือ'}</div>
+      ${active ? `<div class="sub">ตั้งแต่ ${thaiDate(d.period_from)}: ยกมา ${baht(p.opening)} · ยืมเพิ่ม ${baht(p.borrowed)} · คืนแล้ว ${baht(p.repaid)}</div>` : ''}
+      ${active && d.months_left ? `<div class="sub">เป้าเดือนละ ${baht(d.target)} · อีกประมาณ ${d.months_left} เดือนหมด</div>` : ''}
+    </section>
+    ${d.status === 'draft' ? `${me.me === d.created_by ? `<p class="muted">รอ${name(me.members.find((m) => m.id !== d.created_by).id)}กดยืนยันในกลุ่ม LINE</p>` : '<div class="actions"><button type="button" data-debt="confirm">ยืนยัน</button><button type="button" class="secondary" data-debt="reject">ไม่ถูกต้อง</button></div>'}
+      <div class="actions"><button type="button" class="danger" data-debt="cancel">ยกเลิก</button></div>` : ''}
+    ${active ? `${d.balance > 0 ? `<h2>โอนคืน</h2>
+    <form id="debt-qr" class="actions"><input id="qr-amount" aria-label="ยอดที่จะคืน (บาท)" inputmode="decimal" value="${suggest / 100}"><button type="submit" class="secondary">สร้าง QR</button></form>
+    <div data-testid="debt-qr"></div>
+    <p class="help">คืนเท่าไรก็ได้ หักจากยอดรวม · โอนแล้วส่งสลิปในกลุ่ม LINE บอทจะหักยอดให้</p>` : ''}
+    <details><summary>ลงรายการเอง</summary>
+    <form id="debt-entry">
+      <label for="kind">ประเภท</label><select id="kind"><option value="borrow">ยืมเพิ่ม</option><option value="repay">คืนเงิน (ไม่มีสลิป)</option></select>
+      <label for="entry-amount">จำนวน (บาท)</label><input id="entry-amount" inputmode="decimal" required>
+      <label for="note">ค่าอะไร</label><input id="note" maxlength="60" placeholder="เช่น ค่ายา">
+      <label for="entry-date">วันที่</label><input id="entry-date" type="date" required value="${bangkokDate()}" max="${bangkokDate()}">
+      <div class="actions"><button type="submit">บันทึก</button></div>
+      <p class="help">แจ้งในกลุ่มทุกครั้ง · คืนเงินที่${name(d.borrower)}บันทึกเอง รอ${name(d.lender)}ยืนยันก่อนหักยอด</p>
+    </form></details>` : ''}
+    <div data-testid="debt-entries">${d.entries.length ? debtEntries(d) : '<p class="muted">ยังไม่มีรายการ</p>'}</div>
+    ${active ? `<h2>สรุปรายเดือน</h2>
+    <form id="debt-settings">${debtSettingsFields(d.remind_day, d.target)}
+      <label for="remind">การ์ดสรุปในกลุ่ม</label><select id="remind"><option value="on">เปิด</option><option value="off" ${d.remind ? '' : 'selected'}>ปิด</option></select>
+      <div class="actions"><button type="submit" class="secondary">บันทึกการตั้งค่า</button></div>
+    </form>
+    ${d.balance === 0 || me.me === d.lender ? `<div class="actions"><button type="button" class="danger" data-debt="close">ปิดบัญชี${d.balance > 0 ? ' (ยกหนี้ที่เหลือ)' : ''}</button></div>` : ''}` : ''}`
+  /** @param {() => Promise<any>} fn */
+  const act = async (fn) => {
+    try {
+      const r = await fn()
+      toast(r?.message ?? 'บันทึกแล้ว')
+      me = await api.me()
+      await route()
+    } catch (e) {
+      showError(/** @type {Error} */ (e).message)
+    }
+  }
+  $app().addEventListener('click', async (ev) => {
+    const b = /** @type {HTMLElement | null} */ (/** @type {HTMLElement} */ (ev.target).closest('[data-debt],[data-entry-ok],[data-entry-del],[data-show-slip]'))
+    if (!b) return
+    if (b.dataset.showSlip) {
+      const url = await api.slipImage(Number(b.dataset.showSlip))
+      if (url) b.outerHTML = `<img class="slip-img" alt="รูปสลิป" src="${url}">`
+      else toast('รูปสลิปถูกลบตามอายุการเก็บแล้ว')
+    } else if (b.dataset.entryOk) await act(() => api.confirmDebtEntry(d.id, Number(b.dataset.entryOk)))
+    else if (b.dataset.entryDel) {
+      if (confirm('ลบรายการนี้? ยอดจะเปลี่ยน แต่ยังเห็นรายการที่ขีดฆ่าไว้')) await act(() => api.deleteDebtEntry(d.id, Number(b.dataset.entryDel)))
+    } else {
+      const op = /** @type {'confirm' | 'reject' | 'cancel' | 'close'} */ (b.dataset.debt)
+      if (op === 'close' && !confirm(d.balance > 0 ? `ปิดบัญชีและยกหนี้ที่เหลือ ${baht(d.balance)}?` : 'ปิดบัญชีนี้?')) return
+      await act(() => api.debtAction(d.id, op))
+    }
+  })
+  $app().querySelector('#debt-qr')?.addEventListener('submit', async (ev) => {
+    ev.preventDefault()
+    const url = await api.debtQr(d.id, parseAmount(val('qr-amount')) ?? -1)
+    const out = $app().querySelector('div[data-testid=debt-qr]')
+    if (out) out.innerHTML = url ? `<img class="qr" src="${url}" alt="QR พร้อมเพย์คืนเงินยืม"><div class="actions"><a class="btn secondary" href="${url}" download="harnkan-debt-qr.png">บันทึกรูป QR</a></div>`
+      : `<p class="muted">สร้าง QR ไม่ได้ · ตรวจยอด และดูว่า${name(d.lender)}ตั้งพร้อมเพย์ในหน้าตั้งค่าแล้ว</p>`
+  })
+  $app().querySelector('#debt-entry')?.addEventListener('submit', (ev) => {
+    ev.preventDefault()
+    void act(() => api.addDebtEntry(d.id, { kind: val('kind'), amount: parseAmount(val('entry-amount')) ?? -1, note: val('note'), date: val('entry-date') }))
+  })
+  $app().querySelector('#debt-settings')?.addEventListener('submit', (ev) => {
+    ev.preventDefault()
+    void act(() => api.saveDebt(d.id, { remind_day: Number(val('remind_day')), target: optAmount('target'), remind: val('remind') === 'on' }))
+  })
+}
+
 // ---------- router ----------
 async function route() {
   const h = location.hash.replace(/^#/, '') || '/'
   let m
-  const tab = h.startsWith('/history') ? 'history' : h.startsWith('/settle') ? 'settle' : h.startsWith('/settings') ? 'settings' : h.startsWith('/loans') ? 'loans' : 'today'
-  document.querySelectorAll('.tabs a[data-tab=loans]').forEach((a) => a.toggleAttribute('hidden', !me?.has_loans))
+  const tab = h.startsWith('/history') ? 'history' : h.startsWith('/settle') ? 'settle' : h.startsWith('/settings') ? 'settings' : h.startsWith('/loans') || h.startsWith('/debts') ? 'loans' : 'today'
+  document.querySelectorAll('.tabs a[data-tab=loans]').forEach((a) => a.toggleAttribute('hidden', !me?.has_loans && !me?.has_debts))
   document.querySelectorAll('.tabs a').forEach((a) => (/** @type {HTMLElement} */ (a).dataset.tab === tab ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current')))
   const fresh = $app().cloneNode(false) // ล้าง event listener ของหน้าก่อน
   $app().replaceWith(fresh)
@@ -602,6 +777,8 @@ async function route() {
     else if (h === '/settings') await viewSettings()
     else if (h === '/loans') await viewLoans()
     else if (h === '/loans/new') viewLoanForm()
+    else if (h === '/debts/new') viewDebtForm()
+    else if ((m = h.match(/^\/debts\/(\d+)$/))) await viewDebt(Number(m[1]))
     else if ((m = h.match(/^\/loans\/(\d+)$/))) await viewLoan(Number(m[1]))
     else if ((m = h.match(/^\/loans\/(\d+)\/(\d+)$/))) await viewInstallment(Number(m[1]), Number(m[2]))
     else $app().innerHTML = '<h1>ไม่พบหน้านี้</h1><a href="#/">กลับหน้าแรก</a>'

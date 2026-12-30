@@ -184,6 +184,43 @@ export const MIGRATIONS: string[] = [
     UNIQUE (loan_id, due, kind)
   );
   `,
+  // 7 (B25): บัญชียืมสะสม — ตารางใหม่ล้วน แยกจาก ledger และหนี้ผ่อน · active ได้ 1 ต่อคู่
+  // last_remind = วันครบรอบล่าสุดที่ส่งการ์ดรายเดือนแล้ว · entries.pending = คืนไม่มีสลิป รอผู้ให้ยืมยืนยัน (ไม่นับ)
+  `
+  CREATE TABLE debts (
+    id INTEGER PRIMARY KEY,
+    couple_id INTEGER NOT NULL REFERENCES couples(id) ON DELETE CASCADE,
+    lender INTEGER NOT NULL REFERENCES members(id) ON DELETE CASCADE,
+    borrower INTEGER NOT NULL REFERENCES members(id) ON DELETE CASCADE,
+    status TEXT NOT NULL DEFAULT 'draft' CHECK (status IN ('draft','active','closed','cancelled')),
+    remind INTEGER NOT NULL DEFAULT 1,
+    remind_day INTEGER NOT NULL DEFAULT 1 CHECK (remind_day BETWEEN 1 AND 31),
+    target_satang INTEGER CHECK (target_satang > 0),
+    last_remind TEXT,
+    created_by INTEGER REFERENCES members(id) ON DELETE CASCADE,
+    created_at TEXT NOT NULL DEFAULT ${NOW},
+    confirmed_at TEXT,
+    closed_at TEXT,
+    cancelled_at TEXT
+  );
+  CREATE UNIQUE INDEX debts_one_active ON debts (couple_id) WHERE status = 'active';
+  CREATE TABLE debt_entries (
+    id INTEGER PRIMARY KEY,
+    debt_id INTEGER NOT NULL REFERENCES debts(id) ON DELETE CASCADE,
+    kind TEXT NOT NULL CHECK (kind IN ('opening','borrow','repay')),
+    amount_satang INTEGER NOT NULL CHECK (amount_satang > 0),
+    note TEXT,
+    occurred_at TEXT NOT NULL,
+    slip_id INTEGER REFERENCES slips(id) ON DELETE SET NULL,
+    status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('pending','active','deleted')),
+    created_by INTEGER REFERENCES members(id) ON DELETE CASCADE,
+    created_at TEXT NOT NULL DEFAULT ${NOW},
+    deleted_by INTEGER REFERENCES members(id) ON DELETE SET NULL,
+    deleted_at TEXT
+  );
+  CREATE INDEX debt_entries_debt ON debt_entries (debt_id);
+  CREATE UNIQUE INDEX debt_entries_slip ON debt_entries (slip_id) WHERE status = 'active' AND slip_id IS NOT NULL;
+  `,
 ]
 
 export function openDb(path: string): DatabaseSync {

@@ -90,6 +90,10 @@ input, select { font: inherit; width: 100%; min-height: 48px; border-radius: 12p
 .field-error { color: var(--warn); font-size: 16px; margin: 6px 0 0; }
 input[aria-invalid="true"] { border-color: var(--warn); }
 
+summary { min-height: 48px; display: flex; align-items: center; justify-content: center; margin-top: 16px; padding: 10px 18px; border-radius: 14px; background: var(--card); border: 1px solid var(--line); cursor: pointer; }
+.gone { opacity: .6; }
+.after { display: block; color: var(--muted); font-size: 14px; }
+.entry-actions { display: flex; flex-wrap: wrap; gap: 8px; padding: 0 14px 10px; }
 .help { color: var(--muted); font-size: 14px; margin: 4px 0 0; }
 button.small { min-height: 40px; padding: 6px 12px; font-size: 16px; }
 .danger-zone { margin: 40px 0 24px; padding: 16px; border: 2px solid var(--warn); border-radius: var(--r); background: #FDE7E5; }

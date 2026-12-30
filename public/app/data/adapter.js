@@ -7,6 +7,8 @@
 //        deleteExpense(id) · saveSettings(patch) · settleQr() · slipImage(id)
 //        deleteSettlement(id) · closeBalance() · countSlip(id) · dismissSlip(id) · wipeInfo() · wipeAll(confirm)
 //        loans() · loan(id) · createLoan(body) · loanAction(id, confirm|reject|cancel|forgive) · addLoanPayment(id, body)
+//        debts() · debt(id) · createDebt(body) · debtAction(id, confirm|reject|cancel|close) · saveDebt(id, patch)
+//        addDebtEntry(id, body) · confirmDebtEntry(id, eid) · deleteDebtEntry(id, eid) · debtQr(id, amount) · debtSlip(slipId)
 //        confirmLoanPayment(id, pid) · deleteLoanPayment(id, pid) · setLoanRemind(id, on) · loanQr(id)
 import { dailyNet } from '#domain/balance.js'
 import { effect, splitShares, treaterOf } from '#domain/split.js'
@@ -14,6 +16,7 @@ import { addDays, businessDay } from '#domain/time.js'
 import { validateName } from '#domain/name.js'
 import { bangkokDate } from '#domain/time.js'
 import { dueIso, loanJson } from '#domain/loan.js'
+import { debtBalance, debtJson } from '#domain/debt.js'
 
 export class ApiError extends Error {
   /** @param {number} status @param {string} message @param {string} [field] ช่องที่ผิด */
@@ -110,6 +113,27 @@ export class ApiAdapter {
   loanSlip(slipId) { return this.call('POST', `/slips/${slipId}/loan`) }
   /** ค่าผ่อนจากสลิป → เคลียร์ยอด @param {number} slipId */
   unloanSlip(slipId) { return this.call('POST', `/slips/${slipId}/unloan`) }
+  debts() { return this.call('GET', '/debts') }
+  /** @param {number} id */
+  debt(id) { return this.call('GET', `/debts/${id}`) }
+  /** @param {object} body */
+  createDebt(body) { return this.call('POST', '/debts', body) }
+  /** @param {number} id @param {'confirm' | 'reject' | 'cancel' | 'close'} op */
+  debtAction(id, op) { return this.call('POST', `/debts/${id}/${op}`) }
+  /** @param {number} id @param {{ remind?: boolean, remind_day?: number, target?: number | null }} patch */
+  saveDebt(id, patch) { return this.call('PATCH', `/debts/${id}`, patch) }
+  /** @param {number} id @param {object} body */
+  addDebtEntry(id, body) { return this.call('POST', `/debts/${id}/entries`, body) }
+  /** @param {number} id @param {number} eid */
+  confirmDebtEntry(id, eid) { return this.call('POST', `/debts/${id}/entries/${eid}/confirm`) }
+  /** @param {number} id @param {number} eid */
+  deleteDebtEntry(id, eid) { return this.call('DELETE', `/debts/${id}/entries/${eid}`) }
+  /** @param {number} id @param {number} amount สตางค์ */
+  async debtQr(id, amount) {
+    try { return URL.createObjectURL(await this.call('GET', `/debts/${id}/qr.png?amount=${amount}`, undefined, true)) } catch { return null }
+  }
+  /** สลิปเดิม → บัญชียืม @param {number} slipId */
+  debtSlip(slipId) { return this.call('POST', `/slips/${slipId}/debt`) }
   /** @returns {Promise<string | null>} object URL ของรูป QR */
   async settleQr() {
     try { return URL.createObjectURL(await this.call('GET', '/settle/qr.png', undefined, true)) } catch { return null }
@@ -184,7 +208,8 @@ export class LocalAdapter {
 
   async me() {
     const s = this.state
-    return { me: s.me, couple_id: 1, members: s.members, settings: s.settings, today: this.todayDay, has_loans: (s.loans ?? []).some((l) => l.status !== 'cancelled') }
+    return { me: s.me, couple_id: 1, members: s.members, settings: s.settings, today: this.todayDay, has_loans: (s.loans ?? []).some((l) => l.status !== 'cancelled'),
+      has_debts: (s.debts ?? []).some((d) => d.status !== 'cancelled'), debt_lender: (s.debts ?? []).find((d) => d.status === 'active')?.lender ?? null }
   }
   async today() {
     const s = this.state
@@ -417,5 +442,82 @@ export class LocalAdapter {
     this.save(s)
     return { loan: this.loanOut(s, l) }
   }
+
+  // ---------- บัญชียืมสะสม (เดโม: ไม่ตรวจสิทธิ์สองฝ่าย ทุกปุ่มกดได้) ----------
+  /** @param {any} s @param {any} d */
+  debtOut(s, d) { return debtJson(d, (s.debt_entries ?? []).filter((e) => e.debt_id === d.id), bangkokDate(this.now())) }
+  /** @param {number} id */
+  findDebt(id) {
+    const s = /** @type {any} */ (this.state)
+    const d = (s.debts ?? []).find((x) => x.id === id)
+    if (!d) throw new ApiError(404, 'ไม่พบบัญชียืม')
+    return { s, d }
+  }
+  /** @param {any} s @param {any} d */
+  saved(s, d, message = 'บันทึกแล้ว') {
+    this.save(s)
+    return { debt: this.debtOut(s, d), message }
+  }
+  async debts() {
+    const s = /** @type {any} */ (this.state)
+    return { debts: (s.debts ?? []).filter((d) => d.status !== 'cancelled').map((d) => this.debtOut(s, d)) }
+  }
+  /** @param {number} id */
+  async debt(id) {
+    const { s, d } = this.findDebt(id)
+    return { debt: this.debtOut(s, d) }
+  }
+  /** @param {any} b */
+  async createDebt(b) {
+    const s = /** @type {any} */ (this.state)
+    s.debts ??= []
+    s.debt_entries ??= []
+    if (s.debts.some((d) => d.status === 'active')) throw new ApiError(409, 'มีบัญชียืมที่ใช้อยู่แล้ว (มีได้ทีละ 1 บัญชี)')
+    if (!Number.isInteger(b.opening) || b.opening < 0) throw new ApiError(400, 'ยอดยกมาไม่ถูกต้อง')
+    const at = new Date(this.now()).toISOString()
+    const d = { id: ++s.seq, lender: b.lender, borrower: s.members.find((m) => m.id !== b.lender).id, status: 'active', remind: 1, remind_day: b.remind_day ?? 1, target_satang: b.target ?? null, created_by: s.me, created_at: at }
+    s.debts.push(d)
+    if (b.opening) s.debt_entries.push({ id: ++s.seq, debt_id: d.id, kind: 'opening', amount_satang: b.opening, note: null, occurred_at: at, slip_id: null, status: 'active', created_by: s.me })
+    return this.saved(s, d, 'เปิดบัญชีแล้ว (เดโม: ข้ามขั้นที่อีกฝ่ายกดยืนยัน)')
+  }
+  /** @param {number} id @param {'confirm' | 'reject' | 'cancel' | 'close'} op */
+  async debtAction(id, op) {
+    const { s, d } = this.findDebt(id)
+    d.status = op === 'confirm' ? 'active' : op === 'close' ? 'closed' : 'cancelled'
+    return this.saved(s, d)
+  }
+  /** @param {number} id @param {any} p */
+  async saveDebt(id, p) {
+    const { s, d } = this.findDebt(id)
+    if (p.remind !== undefined) d.remind = p.remind ? 1 : 0
+    if (p.remind_day !== undefined) d.remind_day = p.remind_day
+    if (p.target !== undefined) d.target_satang = p.target
+    return this.saved(s, d)
+  }
+  /** @param {number} id @param {any} b */
+  async addDebtEntry(id, b) {
+    const { s, d } = this.findDebt(id)
+    if (d.status !== 'active') throw new ApiError(409, 'บัญชียืมนี้ยังไม่เริ่มหรือปิดไปแล้ว')
+    if (!Number.isInteger(b.amount) || b.amount <= 0) throw new ApiError(400, 'amount ต้องเป็นสตางค์')
+    if (b.kind === 'repay' && b.amount > debtBalance(s.debt_entries.filter((e) => e.debt_id === id))) throw new ApiError(409, 'ยอดคืนมากกว่ายอดคงเหลือ')
+    const today = bangkokDate(this.now())
+    const at = b.date && b.date !== today ? Date.parse(`${b.date}T12:00:00+07:00`) : this.now()
+    s.debt_entries.push({ id: ++s.seq, debt_id: id, kind: b.kind, amount_satang: b.amount, note: b.note || null, occurred_at: new Date(at).toISOString(), slip_id: null, status: 'active', created_by: b.created_by ?? s.me })
+    return this.saved(s, d)
+  }
+  /** @param {number} id @param {number} _eid */
+  async confirmDebtEntry(id, _eid) { return this.debt(id) }
+  /** @param {number} id @param {number} eid */
+  async deleteDebtEntry(id, eid) {
+    const { s, d } = this.findDebt(id)
+    const e = s.debt_entries.find((x) => x.id === eid && x.debt_id === id)
+    if (!e || e.kind === 'opening') throw new ApiError(404, 'ไม่พบรายการ')
+    Object.assign(e, { status: 'deleted', deleted_by: s.me })
+    return this.saved(s, d)
+  }
+  /** @param {number} _id @param {number} _amount */
+  async debtQr(_id, _amount) { return null }
+  /** @param {number} _id */
+  async debtSlip(_id) { throw new ApiError(404, 'เดโมไม่มีสลิป') }
 }
 

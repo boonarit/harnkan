@@ -40,8 +40,13 @@ export function demoSeed(now = Date.now()) {
   const loans = [{ id: ++seq, title: 'ยืมซ่อมรถ', lender: 1, borrower: 2, principal_satang: 1200000, installment_satang: 210000, count: 6, first_due: firstDue,
     status: 'active', remind: 1, created_by: 1, created_at: `${addDays(firstDue, -7)}T10:00:00+07:00`, confirmed_at: `${addDays(firstDue, -7)}T10:05:00+07:00`, closed_at: null, cancelled_at: null, forgiven_at: null }]
   const loan_payments = [1, 2].map((n) => ({ id: ++seq, loan_id: loans[0].id, slip_id: null, amount_satang: 210000, paid_at: dueIso(firstDue, n), source: 'manual', status: 'active', created_by: 2 }))
+  // บัญชียืมสะสมสมมติ: เอ ให้ บี ยืม · ยอดยกมา ฿6,800 → คงเหลือ ฿4,300
+  const debtAt = (/** @type {number} */ d) => `${addDays(today, -d)}T12:00:00+07:00`
+  const debts = [{ id: ++seq, lender: 1, borrower: 2, status: 'active', remind: 1, remind_day: 1, target_satang: 200000, created_by: 1, created_at: debtAt(40) }]
+  const debt_entries = /** @type {const} */ ([['opening', 680000, null, 40, 1], ['borrow', 50000, 'ค่ายา', 18, 2], ['repay', 300000, null, 6, 2]]).map(([kind, amount_satang, note, d, created_by]) => ({
+    id: ++seq, debt_id: debts[0].id, kind, amount_satang, note, occurred_at: new Date(Date.parse(debtAt(d))).toISOString(), slip_id: null, status: 'active', created_by }))
   return {
-    loans, loan_payments,
+    loans, loan_payments, debts, debt_entries,
     members: [
       { id: 1, display_name: 'เอ', promptpay_id: '0800000001', bank_names: ['เอ สมมติ'] },
       { id: 2, display_name: 'บี', promptpay_id: '0800000002', bank_names: ['บี สมมติ'] },

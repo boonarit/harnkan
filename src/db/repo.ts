@@ -49,6 +49,16 @@ export type LoanPayment = {
   status: 'pending' | 'active' | 'deleted'; created_by: number | null; created_at: string
 }
 
+export type Debt = {
+  id: number; couple_id: number; lender: number; borrower: number; status: 'draft' | 'active' | 'closed' | 'cancelled'
+  remind: number; remind_day: number; target_satang: number | null; last_remind: string | null
+  created_by: number | null; created_at: string; confirmed_at: string | null; closed_at: string | null; cancelled_at: string | null
+}
+export type DebtEntry = {
+  id: number; debt_id: number; kind: 'opening' | 'borrow' | 'repay'; amount_satang: number; note: string | null; occurred_at: string; slip_id: number | null
+  status: 'pending' | 'active' | 'deleted'; created_by: number | null; created_at: string; deleted_by: number | null; deleted_at: string | null
+}
+
 export type NewExpense = {
   coupleId: number; paidBy: number; amount: number; merchant: string; category?: string | null; occurredAt: string; day: string
   mode: SplitMode; ratio?: number | null; source: Expense['source']; slipId?: number | null; createdBy: number | null
@@ -202,15 +212,17 @@ export class Repo {
     return this.get<Expense>(`SELECT * FROM expenses WHERE couple_id = ? AND paid_by = ? AND amount_satang = ? AND status = 'active' AND id <> ?
       AND created_at >= ? AND created_at <= ? ORDER BY created_at DESC, id DESC LIMIT 1`, e.couple_id, e.paid_by, e.amount_satang, e.id, sinceIso, e.created_at)
   }
-  /** รายการล่าสุดที่คนนี้สร้างและยังไม่ถูกลบ (expense หรือ settlement) · ลำดับจาก audit_log */
-  lastRecordBy(coupleId: number, memberId: number): { entity: 'expense'; row: Expense } | { entity: 'settlement'; row: Settlement } | undefined {
-    const r = this.get<{ entity: 'expense' | 'settlement'; entity_id: number }>(
+  /** รายการล่าสุดที่คนนี้สร้างและยังไม่ถูกลบ (expense, settlement หรือรายการในบัญชียืม) · ลำดับจาก audit_log */
+  lastRecordBy(coupleId: number, memberId: number): { entity: 'expense'; row: Expense } | { entity: 'settlement'; row: Settlement } | { entity: 'debt_entry'; row: DebtEntry } | undefined {
+    const r = this.get<{ entity: 'expense' | 'settlement' | 'debt_entry'; entity_id: number }>(
       `SELECT a.entity, a.entity_id FROM audit_log a
        LEFT JOIN expenses e ON a.entity = 'expense' AND e.id = a.entity_id
        LEFT JOIN settlements s ON a.entity = 'settlement' AND s.id = a.entity_id
-       WHERE a.couple_id = ? AND a.member_id = ? AND a.action = 'create' AND (e.status = 'active' OR s.status = 'active')
+       LEFT JOIN debt_entries d ON a.entity = 'debt_entry' AND d.id = a.entity_id AND d.kind <> 'opening' AND d.debt_id IN (SELECT id FROM debts WHERE status = 'active')
+       WHERE a.couple_id = ? AND a.member_id = ? AND a.action = 'create' AND (e.status = 'active' OR s.status = 'active' OR d.status <> 'deleted')
        ORDER BY a.id DESC LIMIT 1`, coupleId, memberId)
     if (!r) return undefined
+    if (r.entity === 'debt_entry') return { entity: 'debt_entry', row: this.debtEntry(r.entity_id)! }
     return r.entity === 'expense' ? { entity: 'expense', row: this.expense(r.entity_id)! } : { entity: 'settlement', row: this.settlement(r.entity_id)! }
   }
 
@@ -518,6 +530,76 @@ export class Repo {
     if (!rows.length) return undefined
     if (rows.some((r) => r.status === 'draft' || r.status === 'active')) return { open: true, endedAt: null }
     return { open: false, endedAt: rows.map((r) => r.ended ?? '').sort().at(-1) || null }
+  }
+
+  // ---------- บัญชียืมสะสม (B25) ----------
+  createDebt(d: { coupleId: number; lender: number; borrower: number; remindDay: number; target: number | null; createdBy: number; createdAt: string }): Debt {
+    const id = this.run('INSERT INTO debts (couple_id, lender, borrower, remind_day, target_satang, created_by, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
+      d.coupleId, d.lender, d.borrower, d.remindDay, d.target, d.createdBy, d.createdAt)
+    const row = this.debt(id)!
+    this.audit(d.coupleId, 'debt', id, d.createdBy, 'create', null, row)
+    return row
+  }
+  debt(id: number) {
+    return this.get<Debt>('SELECT * FROM debts WHERE id = ?', id)
+  }
+  activeDebt(coupleId: number) {
+    return this.get<Debt>("SELECT * FROM debts WHERE couple_id = ? AND status = 'active'", coupleId)
+  }
+  activeDebts() {
+    return this.all<Debt>("SELECT * FROM debts WHERE status = 'active' ORDER BY id")
+  }
+  debtsOf(coupleId: number) {
+    return this.all<Debt>('SELECT * FROM debts WHERE couple_id = ? ORDER BY id DESC', coupleId)
+  }
+  updateDebt(id: number, p: Partial<Pick<Debt, 'status' | 'confirmed_at' | 'closed_at' | 'cancelled_at' | 'remind' | 'remind_day' | 'target_satang' | 'last_remind'>>, memberId: number | null, action = 'update') {
+    const before = this.debt(id)!
+    const cols = Object.keys(p)
+    this.run(`UPDATE debts SET ${cols.map((c) => `${c} = ?`).join(', ')} WHERE id = ?`, ...(Object.values(p) as SQLInputValue[]), id)
+    const after = this.debt(id)!
+    this.audit(before.couple_id, 'debt', id, memberId, action, before, after)
+    return after
+  }
+  /** ทุกแถวรวมที่ลบแล้ว (แสดงขีดฆ่า) · คนใช้กรอง status เอง */
+  debtEntries(debtId: number) {
+    return this.all<DebtEntry>('SELECT * FROM debt_entries WHERE debt_id = ? ORDER BY occurred_at, id', debtId)
+  }
+  debtEntry(id: number) {
+    return this.get<DebtEntry>('SELECT * FROM debt_entries WHERE id = ?', id)
+  }
+  debtEntryOfSlip(slipId: number) {
+    return this.get<DebtEntry>("SELECT * FROM debt_entries WHERE slip_id = ? AND status = 'active'", slipId)
+  }
+  addDebtEntry(p: { debtId: number; kind: DebtEntry['kind']; amount: number; note?: string | null; occurredAt: string; slipId?: number | null; status?: 'active' | 'pending'; createdBy: number; createdAt: string }): DebtEntry {
+    return this.tx(() => {
+      const id = this.run('INSERT INTO debt_entries (debt_id, kind, amount_satang, note, occurred_at, slip_id, status, created_by, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
+        p.debtId, p.kind, p.amount, p.note || null, p.occurredAt, p.slipId ?? null, p.status ?? 'active', p.createdBy, p.createdAt)
+      if (p.slipId) this.run('UPDATE slips SET ignored = 0 WHERE id = ?', p.slipId)
+      const row = this.debtEntry(id)!
+      this.audit(this.debt(p.debtId)!.couple_id, 'debt_entry', id, p.createdBy, 'create', null, row)
+      return row
+    })
+  }
+  confirmDebtEntry(id: number, memberId: number) {
+    return this.tx(() => {
+      const before = this.debtEntry(id)!
+      this.run("UPDATE debt_entries SET status = 'active' WHERE id = ? AND status = 'pending'", id)
+      const after = this.debtEntry(id)!
+      this.audit(this.debt(before.debt_id)!.couple_id, 'debt_entry', id, memberId, 'confirm', before, after)
+      return after
+    })
+  }
+  /** soft delete · รายการจากสลิป → สลิปกลับไป "ไม่นับ" (กดนับใหม่ได้) */
+  deleteDebtEntry(id: number, memberId: number, at: string) {
+    return this.tx(() => {
+      const before = this.debtEntry(id)
+      if (!before || before.status === 'deleted') throw new Error('ไม่พบรายการ')
+      this.run("UPDATE debt_entries SET status = 'deleted', deleted_by = ?, deleted_at = ? WHERE id = ?", memberId, at, id)
+      if (before.slip_id) this.run('UPDATE slips SET ignored = 1 WHERE id = ?', before.slip_id)
+      const after = this.debtEntry(id)!
+      this.audit(this.debt(before.debt_id)!.couple_id, 'debt_entry', id, memberId, 'delete', before, after)
+      return after
+    })
   }
 
   // ---------- audit_log ----------
