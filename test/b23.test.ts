@@ -68,7 +68,7 @@ test('ข้อ 1: ยอด = ยอดหารกันที่ค้าง 
   const out = await t.slip(B_ID, { amount: 45, ...B_TO_A })
   assert.equal(t.net(), 0)
   assert.equal(t.pays().length, 0)
-  assert.match(tapData(out, 'เป็นค่าผ่อน'), /^fix:\d+:loan$/)
+  assert.match(tapData(out, 'ผ่อน: ยืมเงิน'), /^fix:\d+:loan$/)
 })
 
 test('ข้อ 2: ค่างวดเต็ม → ค่าผ่อน (ยอดหารกันไม่เปลี่ยน) · การ์ด "รับค่าผ่อนงวด 1" + ปุ่มแก้ · ยอดตรงทั้งข้อ 1 และ 2 → ข้อ 1 ชนะ', async () => {
@@ -92,7 +92,7 @@ test('ข้อ 2: ค่างวดเต็ม → ค่าผ่อน (ย
   out = await t2.slip(B_ID, { amount: 2100, ...B_TO_A })
   assert.equal(t2.net(), 0)
   assert.equal(t2.pays().length, 0)
-  assert.ok(tapData(out, 'เป็นค่าผ่อน'))
+  assert.ok(tapData(out, 'ผ่อน: ยืมเงิน'))
 })
 
 test('ข้อ 2 รูปแบบอื่น: ยอดค้างงวดเก่าสุด (หลังจ่ายขาด) / ยอดคงเหลือทั้งหมด = ปิดหนี้', async () => {
@@ -132,7 +132,7 @@ test('ข้อ 4: ยอดอื่น → ถาม · ระหว่าง�
   assert.equal(s.rule, 'loan_ask')
   assert.deepEqual(t.repo.ignoredSlips(t.couple.id, '2000-01-01').map((x) => x.id), [s.id])
 
-  await t.tap(A_ID, tapData(out, 'ผ่อนบางส่วน'))
+  await t.tap(A_ID, tapData(out, 'ผ่อน: ยืมเงิน'))
   assert.equal(t.pays()[0].amount_satang, 100000)
   assert.equal(t.lastSlip().ignored, 0)
   assert.equal(t.lastSlip().rule, 'partner')

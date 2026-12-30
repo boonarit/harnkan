@@ -211,7 +211,7 @@ export class LocalAdapter {
   async me() {
     const s = this.state
     return { me: s.me, couple_id: 1, members: s.members, settings: s.settings, today: this.todayDay, has_loans: (s.loans ?? []).some((l) => l.status !== 'cancelled'),
-      has_debts: (s.debts ?? []).some((d) => d.status !== 'cancelled'), debt_lender: (s.debts ?? []).find((d) => d.status === 'active')?.lender ?? null }
+      has_debts: (s.debts ?? []).some((d) => d.status !== 'cancelled'), debt_lender: (s.debts ?? []).find((d) => d.status === 'active')?.lender ?? null, loan_title: (s.loans ?? []).find((l) => l.status === 'active')?.title ?? null }
   }
   async today() {
     const s = this.state

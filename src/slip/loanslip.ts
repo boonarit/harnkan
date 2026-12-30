@@ -4,6 +4,7 @@ import type { Ctx } from '../app.ts'
 import type { Couple, Debt, Loan, LoanPayment, Member, Slip } from '../db/repo.ts'
 import { debtBalance } from '../domain/debt.js'
 import { loanState } from '../domain/loan.js'
+import { clip } from '../domain/name.js'
 import type { Message } from '../line/client.ts'
 import { appUrl } from '../line/flex.ts'
 import { bahtShort, loanToday, loanView } from '../loan.ts'
@@ -44,6 +45,10 @@ export function owedSplit(ctx: Ctx, couple: Couple, from: Member) {
 export const pb = (label: string, data: string, style = 'secondary') => ({ type: 'button', style, height: 'sm', action: { type: 'postback', label, data, displayText: label } })
 const uri = (label: string, link: string | null) => (link ? [{ type: 'button', style: 'link', height: 'sm', action: { type: 'uri', label, uri: link } }] : [])
 
+/** ป้ายปุ่ม: บอกเสมอว่าเงินไปลงที่ไหน (B30) */
+export const loanLabel = (l: Loan) => clip(`ผ่อน: ${l.title}`, 20, '…')
+export const DEBT_LABEL = { repay: 'คืนบัญชียืมสะสม', borrow: 'ลงบัญชียืมสะสม' }
+
 /** การ์ดข้อความ + ปุ่มแก้ (Flex) */
 export function fixCard(title: string, lines: string[], buttons: unknown[], color = '#2E7D4F'): Message {
   return {
@@ -59,13 +64,13 @@ export function fixCard(title: string, lines: string[], buttons: unknown[], colo
   }
 }
 
-/** เคลียร์ยอดหารกันระหว่างหนี้ active: ปุ่ม "เป็นค่าผ่อน" (ทิศผู้ผ่อน→ผู้ให้ยืม) หรือ "เงินให้ยืม · ไม่นับ" (ทิศกลับ) */
+/** เคลียร์ยอดหารกันระหว่างหนี้ active: ปุ่ม "ผ่อน: <ชื่อ>" (ทิศผู้ผ่อน→ผู้ให้ยืม) หรือ "เงินให้ยืม · ไม่นับ" (ทิศกลับ) */
 export type SettleFix = 'loan' | 'reverse' | 'repay' | 'borrow'
-const SETTLE_FIX: Record<SettleFix, [string, string]> = { loan: ['เป็นค่าผ่อน', 'loan'], reverse: ['เงินให้ยืม · ไม่นับ', 'ignore'], repay: ['เป็นคืนเงินยืม', 'debt'], borrow: ['ลงบัญชียืม', 'debt'] }
-export function settleCard(text: string, slipId: number, fixes: SettleFix[]): Message {
+export function settleCard(text: string, slipId: number, fixes: SettleFix[], l?: Loan): Message {
+  const fix: Record<SettleFix, [string, string]> = { loan: [l ? loanLabel(l) : 'เป็นค่าผ่อน', 'loan'], reverse: ['เงินให้ยืม · ไม่นับ', 'ignore'], repay: [DEBT_LABEL.repay, 'debt'], borrow: [DEBT_LABEL.borrow, 'debt'] }
   const [head, ...rest] = text.split('\n')
   return fixCard(head, rest, [
-    ...fixes.map((f) => pb(SETTLE_FIX[f][0], `fix:${slipId}:${SETTLE_FIX[f][1]}`)),
+    ...fixes.map((f) => pb(fix[f][0], `fix:${slipId}:${fix[f][1]}`)),
     pb('ไม่ใช่เคลียร์ยอด', `fix:${slipId}:notsettle`),
   ])
 }
@@ -75,6 +80,7 @@ export function loanPaidCard(ctx: Ctx, slipId: number, pay: LoanPayment, extra: 
   const v = loanView(ctx, ctx.repo.loan(pay.loan_id)!)
   const it = [...v.items].reverse().find((i) => i.pays.includes(pay.id)) ?? v.items[0]
   const lines = [
+    `รายการผ่อน: ${v.title}`,
     ...extra,
     `${bahtShort(pay.amount_satang)}${it.status === 'partial' ? ` · งวดนี้ขาดอีก ${bahtShort(it.missing)}` : ''} · จ่ายแล้ว ${v.paid_count}/${v.count} งวด`,
     v.status === 'closed' ? `ปิดหนี้แล้ว 🎉${v.overpaid ? ` (จ่ายเกิน ${bahtShort(v.overpaid)})` : ''}` : `คงเหลือ ${bahtShort(v.remaining)}`,
@@ -87,19 +93,28 @@ export function loanPaidCard(ctx: Ctx, slipId: number, pay: LoanPayment, extra: 
   ])
 }
 
-/** ข้อ 4: ยอดไม่ตรงอะไรเลย → ไม่นับไว้ก่อน + การ์ดถาม */
-export function askCard(ctx: Ctx, who: Who, slip: Slip, amount: number, l?: Loan, d?: Debt): Message {
-  ctx.repo.updateSlip(slip.id, { status: 'done', ignored: 1, rule: LOAN_ASK })
-  const borrower = who.members.find((m) => m.id === (l ?? d)!.borrower)!
-  const owed = owedSplit(ctx, who.couple, borrower)
+/** การ์ดเลือกว่าสลิปนี้นับเป็นอะไร: บอกยอดค้างของแต่ละอย่าง + ปุ่ม · l/d = หนี้ที่ทิศการโอนตรงกัน · from = ผู้โอน (ไม่มี = สลิปร้าน) */
+export type Targets = { from?: Member; l?: Loan; d?: { debt: Debt; kind: 'repay' | 'borrow' } }
+export function choiceCard(ctx: Ctx, who: Who, slip: Slip, title: string, note: string[], { from, l, d }: Targets, more: unknown[]): Message {
+  const owed = from ? owedSplit(ctx, who.couple, from) : 0
   const next = l && loanState(l, ctx.repo.loanPayments(l.id), loanToday(ctx)).next
-  const back = !l || l.borrower === d?.borrower // หนี้ผ่อนกับบัญชียืมคนละทิศ → การโอนนี้คือยืมเพิ่ม
-  const left = d ? debtBalance(ctx.repo.debtEntries(d.id)) : 0
-  return fixCard(`สลิปโอน ${bahtShort(amount)} นับเป็นอะไร?`, [
-    `ไม่ตรงยอดหารกัน${owed ? ` (${bahtShort(owed)})` : ''}${l ? ` หรือค่างวด${next ? ` (${bahtShort(next.missing)})` : ''}` : ''}`,
-    ...(d ? [`บัญชียืมคงเหลือ ${bahtShort(Math.max(0, left))}`] : []),
-    'ระหว่างนี้ยังไม่นับ · เลือกทีหลังในแอปได้',
-  ], [pb('เคลียร์ยอดหารกัน', `fix:${slip.id}:settle`), ...(l ? [pb('ผ่อนบางส่วน', `fix:${slip.id}:loan`)] : []), ...(d ? [pb(back ? 'คืนเงินยืม' : 'ลงบัญชียืม', `fix:${slip.id}:debt`)] : []), pb('ไม่นับ', `fix:${slip.id}:ignore`)], '#B5651D')
+  return fixCard(title, [
+    ...(from ? [`ยอดหารกัน: ${owed ? `ค้าง ${bahtShort(owed)}` : 'ไม่ค้าง'}`] : []),
+    ...(l ? [`ผ่อน "${l.title}": ${next ? `งวดนี้ ${bahtShort(next.missing)}` : 'ครบแล้ว'}`] : []),
+    ...(d ? [`บัญชียืมสะสม: คงเหลือ ${bahtShort(Math.max(0, debtBalance(ctx.repo.debtEntries(d.debt.id))))}`] : []),
+    ...note,
+  ], [
+    ...(from ? [pb('เคลียร์ยอดหารกัน', `fix:${slip.id}:settle`)] : []),
+    ...(l ? [pb(loanLabel(l), `fix:${slip.id}:loan`)] : []),
+    ...(d ? [pb(DEBT_LABEL[d.kind], `fix:${slip.id}:debt`)] : []),
+    ...more,
+  ], '#B5651D')
+}
+
+/** ข้อ 4: ยอดไม่ตรงอะไรเลย → ไม่นับไว้ก่อน + การ์ดถาม */
+export function askCard(ctx: Ctx, who: Who, slip: Slip, amount: number, t: Targets): Message {
+  ctx.repo.updateSlip(slip.id, { status: 'done', ignored: 1, rule: LOAN_ASK })
+  return choiceCard(ctx, who, slip, `สลิปโอน ${bahtShort(amount)} นับเป็นอะไร?`, ['ระหว่างนี้ยังไม่นับ · เลือกทีหลังในแอปได้'], t, [pb('ไม่นับ', `fix:${slip.id}:ignore`)])
 }
 
 export function addSlipPayment(ctx: Ctx, l: Loan, slip: Slip, amount: number, ai: SlipAi | null, actor: number) {
@@ -107,12 +122,12 @@ export function addSlipPayment(ctx: Ctx, l: Loan, slip: Slip, amount: number, ai
 }
 
 /** กติกา 4 ข้อ (บันทึกทันที ยกเว้นข้อ 4) · c = settlement ทิศผู้ผ่อน → ผู้ให้ยืม */
-export function loanSlipReply(ctx: Ctx, who: Who, slip: Slip, l: Loan, c: Extract<Classified, { kind: 'settlement' }>, amount: number, ai: SlipAi | null, actor: number, d?: Debt): Message[] {
+export function loanSlipReply(ctx: Ctx, who: Who, slip: Slip, l: Loan, c: Extract<Classified, { kind: 'settlement' }>, amount: number, ai: SlipAi | null, actor: number, d?: Targets['d']): Message[] {
   const owed = owedSplit(ctx, who.couple, c.from)
   const st = loanState(l, ctx.repo.loanPayments(l.id), loanToday(ctx))
   const overdue = st.overdue.reduce((s, i) => s + i.missing, 0)
   // 1. ตรงยอดหารกัน (ชนะเมื่อตรงทั้งคู่)
-  if (owed > 0 && amount === owed) return [settleCard(recordSettlement(ctx, who.couple, c.from, c.to, amount, slip.id, actor), slip.id, d ? ['loan', d.borrower === c.from.id ? 'repay' : 'borrow'] : ['loan'])]
+  if (owed > 0 && amount === owed) return [settleCard(recordSettlement(ctx, who.couple, c.from, c.to, amount, slip.id, actor), slip.id, d ? ['loan', d.kind] : ['loan'], l)]
   // 2. ตรงยอดค้างงวดเก่าสุด / ค่างวดเต็ม / ค้างทุกงวดรวม / คงเหลือทั้งหมด
   if ([st.next?.missing, l.installment_satang, overdue, st.remaining].some((x) => x && x === amount)) {
     return [loanPaidCard(ctx, slip.id, addSlipPayment(ctx, l, slip, amount, ai, actor))]
@@ -124,5 +139,5 @@ export function loanSlipReply(ctx: Ctx, who: Who, slip: Slip, l: Loan, c: Extrac
     return [loanPaidCard(ctx, slip.id, pay, [`แยกเป็นค่าผ่อน ${bahtShort(l.installment_satang)} + เคลียร์ยอดหารกัน ${bahtShort(owed)}`, text.split('\n').slice(1).join(' ')], true)]
   }
   // 4. ยอดอื่น → ถาม (ไม่นับระหว่างรอ)
-  return [askCard(ctx, who, slip, amount, l, d)]
+  return [askCard(ctx, who, slip, amount, { from: c.from, l, d })]
 }

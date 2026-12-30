@@ -46,9 +46,9 @@ function settlementRow(s) {
   return `<li><div class="row">
     <span class="dot bg${payerSlot(s.from)}" aria-hidden="true"></span>
     <span class="main"><span class="title">${name(s.from)} โอนให้ ${name(s.to)}</span><span class="meta">${tag}</span></span>
-    <span class="amt">${baht(s.amount)}</span>
-    ${s.slip_id && me.has_loans ? `<button type="button" class="secondary small" data-loan-slip="${s.slip_id}">เป็นค่าผ่อน</button>` : ''}
-    ${s.slip_id && me.debt_lender ? `<button type="button" class="secondary small" data-debt-slip="${s.slip_id}">บัญชียืม</button>` : ''}
+    <span class="amt">${baht(s.amount)}</span></div>
+    <div class="entry-actions">${s.slip_id && me.loan_title ? `<button type="button" class="secondary small" data-loan-slip="${s.slip_id}">เป็นผ่อน: ${esc(me.loan_title)}</button>` : ''}
+    ${s.slip_id && me.debt_lender ? `<button type="button" class="secondary small" data-debt-slip="${s.slip_id}">เป็นบัญชียืมสะสม</button>` : ''}
     <button type="button" class="danger small" data-del-settlement="${s.id}" aria-label="ลบ ${tag} ${baht(s.amount)}">ลบ</button></div></li>`
 }
 
@@ -60,7 +60,7 @@ function onSettlementDelete(root, after) {
       try {
         if (ls.dataset.debtSlip) await api.debtSlip(Number(ls.dataset.debtSlip))
         else await api.loanSlip(Number(ls.dataset.loanSlip))
-        toast(ls.dataset.debtSlip ? 'ย้ายเข้าบัญชียืมแล้ว' : 'ย้ายเป็นค่าผ่อนแล้ว')
+        toast(ls.dataset.debtSlip ? 'ย้ายเข้าบัญชียืมสะสมแล้ว' : `ย้ายเป็นค่าผ่อน ${me.loan_title} แล้ว`)
         await after()
       } catch (e) {
         showError(/** @type {Error} */ (e).message)
@@ -97,9 +97,10 @@ async function viewToday() {
     ${t.settlements?.length ? `<h2>การโอนวันนี้</h2><ul class="list" data-testid="settlements">${t.settlements.map(settlementRow).join('')}</ul>` : ''}
     ${t.ignored_slips?.length ? `<h2>สลิปที่ไม่นับ</h2><ul class="list" data-testid="ignored">${t.ignored_slips.map((s) => `<li><div class="row">
       <span class="main"><span class="title">${esc(s.label)}</span><span class="meta">${name(s.member_id)}ส่ง · ไม่นับเข้ายอด</span></span>
-      <span class="amt">${baht(s.amount)}</span><button type="button" class="secondary small" data-count="${s.id}">นับ</button>
-      ${me.has_loans ? `<button type="button" class="secondary small" data-loan-slip="${s.id}">ค่าผ่อน</button>` : ''}
-      ${me.debt_lender ? `<button type="button" class="secondary small" data-debt-slip="${s.id}">บัญชียืม</button>` : ''}
+      <span class="amt">${baht(s.amount)}</span></div>
+      <div class="entry-actions"><button type="button" class="secondary small" data-count="${s.id}">หารกัน</button>
+      ${me.loan_title ? `<button type="button" class="secondary small" data-loan-slip="${s.id}">ผ่อน: ${esc(me.loan_title)}</button>` : ''}
+      ${me.debt_lender ? `<button type="button" class="secondary small" data-debt-slip="${s.id}">บัญชียืมสะสม</button>` : ''}
       <button type="button" class="danger small" data-dismiss="${s.id}" aria-label="ลบสลิป ${baht(s.amount)}">ลบ</button></div></li>`).join('')}</ul>` : ''}
     <a class="btn fab" href="#/add">＋ เพิ่มรายการ</a>`
   onSettlementDelete($app(), route) // route() สร้าง #app ใหม่ กัน listener ซ้อน
@@ -229,7 +230,7 @@ async function viewDetail(id) {
     const b = document.createElement('button')
     b.type = 'button'
     b.className = 'secondary'
-    b.textContent = 'ย้ายทั้งก้อนเข้าบัญชียืม'
+    b.textContent = 'ย้ายทั้งก้อนเข้าบัญชียืมสะสม'
     b.addEventListener('click', async (ev) => {
       ev.stopPropagation() // ไม่ให้ฟอร์มแก้รายการรับคลิกนี้
       try {

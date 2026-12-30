@@ -18,8 +18,8 @@ import { saveSlipImage } from './store.ts'
 import { log } from '../log.ts'
 import type { SlipAi } from './vision.ts'
 import { debtFor, debtSlipReply, recordDebtSlip } from './debtslip.ts'
-import type { SettleFix } from './loanslip.ts'
-import { addSlipPayment, askCard, LOAN_ASK, loanFor, loanPaidCard, loanSlipReply, reverseLoan, settleCard } from './loanslip.ts'
+import type { SettleFix, Targets } from './loanslip.ts'
+import { addSlipPayment, askCard, choiceCard, DEBT_LABEL, LOAN_ASK, loanFor, loanPaidCard, loanSlipReply, pb, reverseLoan, settleCard } from './loanslip.ts'
 
 type Who = { couple: Couple; member: Member; members: Member[] }
 
@@ -42,7 +42,7 @@ export async function onImage(ctx: Ctx, ev: LineEvent, who: Who): Promise<Slip |
   const qr = await readSlipQr(buf)
   if (qr) {
     const dup = repo.slipByTransRef(qr.transRef)
-    if (dup) return void (await replyText(ctx, ev, dupText(dup.created_at))), null
+    if (dup) return void (await reply(ctx, ev, resent(ctx, who, dup))), null
   }
   const imagePath = saveSlipImage(ctx.cfg.dataDir, who.couple.id, bangkokDate(ctx.now()), buf)
   let slip: Slip
@@ -108,10 +108,7 @@ export async function onImage(ctx: Ctx, ev: LineEvent, who: Who): Promise<Slip |
   if (c.kind === 'stale') {
     // กรณีเดียวที่ถามก่อนบันทึก: ยังไม่กระทบยอดจนกว่าจะตอบ
     repo.updateSlip(slip.id, { rule: 'stale' })
-    await reply(ctx, ev, [{
-      type: 'text', text: `สลิปนี้${ai.datetime ? 'เก่ากว่า ' + (who.couple.stale_slip_hours ?? STALE_SLIP_HOURS) + ' ชม.' : 'ไม่มีวันที่'} (${formatBaht(c.amount)}) นับเป็นรายการวันนี้ไหม?`,
-      quickReply: { items: [btn('นับเป็นรายการวันนี้', `fix:${slip.id}:today`), btn('ไม่นับ', `fix:${slip.id}:ignore`)] },
-    }])
+    await reply(ctx, ev, [staleAsk(who, slip.id, ai, c.amount)])
     return repo.slip(slip.id)!
   }
   await reply(ctx, ev, afterClassify(ctx, who, repo.updateSlip(slip.id, { rule: c.rule }), c))
@@ -128,11 +125,37 @@ async function reply(ctx: Ctx, ev: LineEvent, messages: Message[]) {
 function afterClassify(ctx: Ctx, who: Who, slip: Slip, c: Exclude<Classified, { kind: 'ignore' | 'ask_amount' | 'stale' }>): Message[] {
   ctx.repo.updateSlip(slip.id, { kind: c.kind === 'settlement' ? 'settlement' : c.kind === 'expense' ? 'expense' : 'unknown' })
   if (!c.ask) return finalizeSlip(ctx, who, ctx.repo.slip(slip.id)!, c.amount)
-  const label = `ใช่ ${formatBaht(c.amount)}`
-  return [{
-    type: 'text', text: `อ่านได้ ${formatBaht(c.amount)} แต่ไม่ค่อยแน่ใจ ถูกไหม?`,
-    quickReply: { items: [btn(label, `slip:${slip.id}:ok`), btn('แก้ยอด', `slip:${slip.id}:edit`)] },
-  }]
+  return [amountAsk(slip.id, c.amount)]
+}
+const amountAsk = (id: number, amount: number): Message => ({
+  type: 'text', text: `อ่านได้ ${formatBaht(amount)} แต่ไม่ค่อยแน่ใจ ถูกไหม?`,
+  quickReply: { items: [btn(`ใช่ ${formatBaht(amount)}`, `slip:${id}:ok`), btn('แก้ยอด', `slip:${id}:edit`)] },
+})
+const staleAsk = (who: Who, id: number, ai: SlipAi | null, amount: number): Message => ({
+  type: 'text', text: `สลิปนี้${ai?.datetime ? 'เก่ากว่า ' + (who.couple.stale_slip_hours ?? STALE_SLIP_HOURS) + ' ชม.' : 'ไม่มีวันที่'} (${formatBaht(amount)}) นับเป็นรายการวันนี้ไหม?`,
+  quickReply: { items: [btn('นับเป็นรายการวันนี้', `fix:${id}:today`), btn('ไม่นับ', `fix:${id}:ignore`)] },
+})
+
+/** หนี้ที่ทิศการโอนของสลิปตรงกัน · สลิปร้านที่ผู้ให้ยืมจ่าย ลงบัญชียืมได้ */
+function targets(ctx: Ctx, who: Who, slip: Slip, c: Classified | null): Targets {
+  const debt = ctx.repo.activeDebt(who.couple.id)
+  const shop = debt && c?.kind !== 'settlement' && debt.lender === slip.member_id ? { debt, kind: 'borrow' as const } : undefined
+  return { from: c?.kind === 'settlement' ? c.from : undefined, l: loanFor(ctx, who.couple.id, c), d: debtFor(ctx, who.couple.id, c) ?? shop }
+}
+
+/** ส่งสลิปเดิมซ้ำ: นับอยู่ = บอกว่าบันทึกแล้ว · ยังไม่นับ/ลบไปแล้ว = ถามใหม่ (ใช้สลิปแถวเดิม จึงไม่นับซ้ำ) */
+function resent(ctx: Ctx, who: Who, slip: Slip): Message[] {
+  const { repo } = ctx
+  const text = (t: string): Message[] => [{ type: 'text', text: t }]
+  if (slip.couple_id !== who.couple.id || repo.recordOfSlip(slip.id) || repo.loanPaymentOfSlip(slip.id) || repo.debtEntryOfSlip(slip.id)) return text(dupText(slip.created_at))
+  if (slip.status === 'await_amount') return text(slip.member_id === who.member.id ? ASK_AMOUNT : `สลิปนี้รอ${repo.member(slip.member_id)!.display_name}พิมพ์ยอด`)
+  const amount = slip.amount_satang
+  if (!amount) return text(dupText(slip.created_at)) // ใบแรกยังอ่านไม่เสร็จ หรือครบโควตาอ่านรูป
+  const ai = aiOf(slip)
+  if (slip.status === 'pending') return [slip.rule === 'stale' ? staleAsk(who, slip.id, ai, amount) : amountAsk(slip.id, amount)]
+  repo.updateSlip(slip.id, { ignored: 1 }) // ลบออกจากรายการ/ลบรายการไปแล้ว → กลับมาอยู่ใน "สลิปที่ไม่นับ"
+  const c = ai ? classify({ ...ai, amount: amount / 100 }, repo.member(slip.member_id)!, who.members) : null
+  return [choiceCard(ctx, who, slip, `สลิป ${formatBaht(amount)} เคยส่งแล้ว แต่ยังไม่นับ นับเป็นอะไร?`, [], targets(ctx, who, slip, c), [pb('หารกัน (ค่าใช้จ่าย)', `fix:${slip.id}:count`), pb('ไม่นับ', `fix:${slip.id}:ignore`)])]
 }
 
 const aiOf = (slip: Slip): SlipAi | null => (slip.ai_json ? JSON.parse(slip.ai_json) : null)
@@ -142,7 +165,7 @@ function slipExpenseReply(ctx: Ctx, who: Who, e: Expense, rule: string | null, t
   const members = ctx.repo.members(who.couple.id)
   const card = expenseCard(e, members, ctx.repo.ledger(who.couple.id, e.day).net, title, appUrl(ctx.cfg.liffId, `/e/${e.id}`))
   const qr = card.quickReply as { items: unknown[] }
-  if (ctx.repo.activeDebt(who.couple.id)?.lender === e.paid_by) qr.items.push(btn('ลงบัญชียืม', `fix:${e.slip_id}:debt`))
+  if (ctx.repo.activeDebt(who.couple.id)?.lender === e.paid_by) qr.items.push(btn(DEBT_LABEL.borrow, `fix:${e.slip_id}:debt`))
   qr.items.push(btn('ไม่นับ', `fix:${e.slip_id}:ignore`))
   if (rule === 'person') qr.items.push(btn('เป็นเคลียร์ยอด', `fix:${e.slip_id}:settle`))
   return [card, ...nudge(ctx, who.couple, members, e.day)]
@@ -178,11 +201,11 @@ export function finalizeSlip(ctx: Ctx, who: Who, slip: Slip, amount: number): Me
   if (c?.kind === 'settlement') {
     const loan = loanFor(ctx, who.couple.id, c)
     const debt = debtFor(ctx, who.couple.id, c)
-    if (loan) return loanSlipReply(ctx, who, repo.slip(slip.id)!, loan, c, amount, ai, poster.id, debt?.debt)
+    if (loan) return loanSlipReply(ctx, who, repo.slip(slip.id)!, loan, c, amount, ai, poster.id, debt)
     const fixes = settleFixes(ctx, who.couple.id, c)
     if (debt) return debtSlipReply(ctx, who, repo.slip(slip.id)!, debt, c, amount, ai, poster.id, fixes)
     const text = recordSettlement(ctx, who.couple, c.from, c.to, amount, slip.id, poster.id)
-    return fixes.length ? [settleCard(text, slip.id, fixes)] : settlementReply(ctx, who, slip.id, text)
+    return fixes.length ? [settleCard(text, slip.id, fixes, repo.activeLoan(who.couple.id))] : settlementReply(ctx, who, slip.id, text)
   }
   if (c?.kind === 'self') {
     repo.updateSlip(slip.id, { ignored: 1, kind: 'unknown' })
@@ -280,9 +303,9 @@ export function fixSlip(ctx: Ctx, who: Who, slip: Slip, op: FixOp, actor: number
     const l = repo.loan(lp.loan_id)!
     dropLoan()
     if (rec?.entity === 'settlement') repo.deleteSettlement(rec.row.id, actor, day)
-    if (op === 'split') return [askCard(ctx, who, repo.slip(slip.id)!, amount, l, debtFor(ctx, who.couple.id, c)?.debt)]
+    if (op === 'split') return [askCard(ctx, who, repo.slip(slip.id)!, amount, { ...targets(ctx, who, slip, c), l })]
     const t = recordSettlement(ctx, who.couple, repo.member(l.borrower)!, repo.member(l.lender)!, amount, slip.id, actor)
-    return [settleCard(t, slip.id, settleFixes(ctx, who.couple.id, c))]
+    return [settleCard(t, slip.id, settleFixes(ctx, who.couple.id, c), l)]
   }
 
   if (op === 'ignore') {
@@ -290,7 +313,8 @@ export function fixSlip(ctx: Ctx, who: Who, slip: Slip, op: FixOp, actor: number
     dropLoan()
     unask()
     repo.updateSlip(slip.id, { status: 'done', ignored: 1 })
-    return text(`ไม่นับสลิปนี้แล้ว (${formatBaht(amount)})\nยอดตอนนี้: ${net()}`, [btn('นับเป็นค่าใช้จ่าย', `fix:${slip.id}:count`)])
+    if (!amount) return text(`ไม่นับสลิปนี้แล้ว\nยอดตอนนี้: ${net()}`)
+    return [choiceCard(ctx, who, slip, `ไม่นับสลิปนี้แล้ว (${formatBaht(amount)})`, [`ยอดตอนนี้: ${net()}`, 'กดผิดหรือเปลี่ยนใจ เลือกใหม่ได้เลย'], targets(ctx, who, slip, c), [pb('หารกัน (ค่าใช้จ่าย)', `fix:${slip.id}:count`)])]
   }
   if (op === 'notsettle') {
     if (rec?.entity !== 'settlement') return text('สลิปนี้ไม่ได้เป็นเคลียร์ยอดแล้ว')
@@ -308,7 +332,7 @@ export function fixSlip(ctx: Ctx, who: Who, slip: Slip, op: FixOp, actor: number
     const to = members.find((m) => m.id !== from.id)!
     const t = recordSettlement(ctx, who.couple, from, to, amount, slip.id, actor)
     const fixes = settleFixes(ctx, who.couple.id, c)
-    return fixes.length ? [settleCard(t, slip.id, fixes)] : settlementReply(ctx, who, slip.id, t)
+    return fixes.length ? [settleCard(t, slip.id, fixes, repo.activeLoan(who.couple.id))] : settlementReply(ctx, who, slip.id, t)
   }
   // count / half / mine / theirs → เป็นค่าใช้จ่าย
   const mode: SplitMode = op === 'count' ? who.couple.default_split : op

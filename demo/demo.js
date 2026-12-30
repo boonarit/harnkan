@@ -102,7 +102,7 @@ async function say(text) {
     const open = (await api.debts()).debts.find((x) => x.status === 'active')
     if (!open) return void botText('ยังไม่ได้เปิดบัญชียืมสะสม จึงยังไม่ได้จด')
     const { debt: d } = await api.addDebtEntry(open.id, { kind: 'borrow', amount: intent.amount, note: intent.note, created_by: speaker })
-    botText(`✓ ลงบัญชียืมแล้ว\nยืมเพิ่ม ${baht(intent.amount)}${intent.note ? ` · ${intent.note}` : ''}\n${nameOf(d.lender)} ให้ ${nameOf(d.borrower)} ยืม · คงเหลือ ${baht(d.balance)}`)
+    botText(`✓ ลงบัญชียืมสะสมแล้ว\nยืมเพิ่ม ${baht(intent.amount)}${intent.note ? ` · ${intent.note}` : ''}\n${nameOf(d.lender)} ให้ ${nameOf(d.borrower)} ยืม · คงเหลือ ${baht(d.balance)}`)
     return updateHead()
   }
   const owner = ms.find((m) => m.display_name === intent.forName)

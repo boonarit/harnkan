@@ -142,7 +142,7 @@ async function route(ctx: Ctx, a: Auth, req: IncomingMessage, res: ServerRespons
 
   if (M === 'GET' && p === '/api/me') {
     return send(res, 200, { me: a.member.id, couple_id: a.couple.id, members: a.members.map(memberJson), settings: settingsJson(a.couple, ctx.cfg), today, has_loans: visibleLoans(ctx, a.couple.id).length > 0,
-      has_debts: visibleDebts(ctx, a.couple.id).length > 0, debt_lender: repo.activeDebt(a.couple.id)?.lender ?? null }), true
+      has_debts: visibleDebts(ctx, a.couple.id).length > 0, debt_lender: repo.activeDebt(a.couple.id)?.lender ?? null, loan_title: repo.activeLoan(a.couple.id)?.title ?? null }), true
   }
   if (await handleLoanApi(ctx, a, req, res, p)) return true
   if (await handleDebtApi(ctx, a, req, res, url)) return true

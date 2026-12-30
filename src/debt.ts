@@ -43,15 +43,15 @@ export function entryCard(ctx: Ctx, members: Member[], e: DebtEntry, buttons: un
   const item = paysFor(rows, e)
   const same = e.kind === 'repay' && !item ? payable(rows, e.amount_satang, e.id) : []
   if (item) {
-    return fixCard(`✓ คืน "${itemLabel(item)}" แล้ว`, [`${bahtShort(e.amount_satang)} ตรงกับรายการที่ยืม`, `${nameOf(members, d.lender)} ให้ ${nameOf(members, d.borrower)} ยืม · ${balanceNow(ctx, d.id)}`],
+    return fixCard(`✓ คืน "${itemLabel(item)}" แล้ว (บัญชียืมสะสม)`, [`${bahtShort(e.amount_satang)} ตรงกับรายการที่ยืม`, `${nameOf(members, d.lender)} ให้ ${nameOf(members, d.borrower)} ยืม · ${balanceNow(ctx, d.id)}`],
       [pb('ไม่ใช่ คืนเป็นก้อน', `debt:lump:${e.id}`), ...buttons, ...debtLink(ctx, d.id)])
   }
   if (same.length > 1) {
     // shortcut: ในแชทเลือกได้ 3 รายการล่าสุด ที่เหลือเลือกในแอป
-    return fixCard('✓ รับคืนเงินยืมแล้ว', [entryText(e), balanceNow(ctx, d.id), 'มีหลายรายการยอดเท่านี้ คืนรายการไหน? (ไม่เลือก = คืนเป็นก้อน)'],
+    return fixCard('✓ คืนบัญชียืมสะสมแล้ว', [entryText(e), balanceNow(ctx, d.id), 'มีหลายรายการยอดเท่านี้ คืนรายการไหน? (ไม่เลือก = คืนเป็นก้อน)'],
       [...same.slice(-3).map((x) => pb(clip(`คืน ${itemLabel(x)}`, 20), `debt:pair:${e.id}:${x.id}`)), ...buttons, ...debtLink(ctx, d.id)])
   }
-  return fixCard(e.kind === 'repay' ? '✓ รับคืนเงินยืมแล้ว' : '✓ ลงบัญชียืมแล้ว', [entryText(e), `${nameOf(members, d.lender)} ให้ ${nameOf(members, d.borrower)} ยืม · ${balanceNow(ctx, d.id)}`], [...buttons, ...debtLink(ctx, d.id)])
+  return fixCard(e.kind === 'repay' ? '✓ คืนบัญชียืมสะสมแล้ว' : '✓ ลงบัญชียืมสะสมแล้ว', [entryText(e), `${nameOf(members, d.lender)} ให้ ${nameOf(members, d.borrower)} ยืม · ${balanceNow(ctx, d.id)}`], [...buttons, ...debtLink(ctx, d.id)])
 }
 
 async function notify(ctx: Ctx, who: Who, text: string) {

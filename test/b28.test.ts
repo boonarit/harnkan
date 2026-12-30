@@ -36,7 +36,7 @@ test('คืนยอดอื่น = เป็นก้อน · รายก�
   assert.equal(t.repay().pays, null)
   await t.slip(B_ID, { amount: 2000, ...B_TO_A })
   const out = await t.slip(B_ID, { amount: 2000, ...B_TO_A })
-  assert.match(str(out), /รับคืนเงินยืมแล้ว/)
+  assert.match(str(out), /คืนบัญชียืมสะสมแล้ว/)
   assert.equal(t.view().filter((e) => e.pays).length, 1)
   assert.equal(t.bal(), 680000 + 200000 - 700000)
 })
