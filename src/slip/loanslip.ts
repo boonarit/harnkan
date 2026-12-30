@@ -42,6 +42,13 @@ export function owedSplit(ctx: Ctx, couple: Couple, from: Member) {
   return Math.max(0, ms[1].id === from.id ? net : -net)
 }
 
+/** ยอดหารกันที่ from อาจกำลังโอน: ยอดสด หรือยอดบนการ์ดสรุปที่ยังไม่เคลียร์ (มีบิลใหม่หลังสรุปแล้วสองยอดนี้ต่างกัน) */
+export function splitDues(ctx: Ctx, couple: Couple, from: Member) {
+  const open = ctx.repo.openSummary(couple.id)
+  const due = open ? ctx.repo.owed(open) * (ctx.repo.members(couple.id)[1].id === from.id ? 1 : -1) : 0
+  return [owedSplit(ctx, couple, from), due].filter((x) => x > 0)
+}
+
 export const pb = (label: string, data: string, style = 'secondary') => ({ type: 'button', style, height: 'sm', action: { type: 'postback', label, data, displayText: label } })
 const uri = (label: string, link: string | null) => (link ? [{ type: 'button', style: 'link', height: 'sm', action: { type: 'uri', label, uri: link } }] : [])
 
@@ -125,17 +132,18 @@ export function addSlipPayment(ctx: Ctx, l: Loan, slip: Slip, amount: number, ai
 
 /** กติกา 4 ข้อ (บันทึกทันที ยกเว้นข้อ 4) · c = settlement ทิศผู้ผ่อน → ผู้ให้ยืม */
 export function loanSlipReply(ctx: Ctx, who: Who, slip: Slip, l: Loan, c: Extract<Classified, { kind: 'settlement' }>, amount: number, ai: SlipAi | null, actor: number, d?: Targets['d']): Message[] {
-  const owed = owedSplit(ctx, who.couple, c.from)
+  const dues = splitDues(ctx, who.couple, c.from)
   const st = loanState(l, ctx.repo.loanPayments(l.id), loanToday(ctx))
   const overdue = st.overdue.reduce((s, i) => s + i.missing, 0)
   // 1. ตรงยอดหารกัน (ชนะเมื่อตรงทั้งคู่)
-  if (owed > 0 && amount === owed) return [settleCard(recordSettlement(ctx, who.couple, c.from, c.to, amount, slip.id, actor), slip.id, d ? ['loan', d.kind] : ['loan'], l)]
+  if (dues.includes(amount)) return [settleCard(recordSettlement(ctx, who.couple, c.from, c.to, amount, slip.id, actor), slip.id, d ? ['loan', d.kind] : ['loan'], l)]
   // 2. ตรงยอดค้างงวดเก่าสุด / ค่างวดเต็ม / ค้างทุกงวดรวม / คงเหลือทั้งหมด
   if ([st.next?.missing, l.installment_satang, overdue, st.remaining].some((x) => x && x === amount)) {
     return [loanPaidCard(ctx, slip.id, addSlipPayment(ctx, l, slip, amount, ai, actor))]
   }
   // 3. ค่างวด + ยอดหารกัน → สองรายการจากสลิปเดียว
-  if (owed > 0 && amount === l.installment_satang + owed) {
+  const owed = dues.find((x) => amount === l.installment_satang + x)
+  if (owed) {
     const text = recordSettlement(ctx, who.couple, c.from, c.to, owed, slip.id, actor)
     const pay = addSlipPayment(ctx, l, slip, l.installment_satang, ai, actor)
     return [loanPaidCard(ctx, slip.id, pay, [`แยกเป็นค่าผ่อน ${bahtShort(l.installment_satang)} + เคลียร์ยอดหารกัน ${bahtShort(owed)}`, text.split('\n').slice(1).join(' ')], true)]

@@ -7,6 +7,7 @@ import { addDays, bangkokDate } from './domain/time.js'
 import type { Message } from './line/client.ts'
 import { appButton, appUrl, thaiDate } from './line/flex.ts'
 import type { LineEvent } from './line/router.ts'
+import { log } from './log.ts'
 
 type Who = { couple: Couple; member: Member; members: Member[] }
 export type LoanResult = { ok: true; loan: Loan; text: string } | { ok: false; status: number; text: string }
@@ -16,6 +17,17 @@ export const bahtShort = (s: number) => formatBaht(s).replace(/\.00$/, '')
 export const loanToday = (ctx: Ctx) => bangkokDate(ctx.now())
 const nowIso = (ctx: Ctx) => new Date(ctx.now()).toISOString()
 const nameOf = (members: Member[], id: number) => members.find((m) => m.id === id)?.display_name ?? '?'
+
+/** แจ้งกลุ่มหลังบันทึกลง DB แล้ว · ส่งไม่สำเร็จ = จด log ไม่ throw (แอปได้ 500 แล้วกดซ้ำ = รายการซ้ำ) · คืนข้อความต่อท้ายให้คนกดรู้ */
+export async function tellGroup(ctx: Ctx, couple: Couple, messages: Message[]) {
+  try {
+    await ctx.line.push(couple.line_group_id, messages)
+    return ''
+  } catch (e) {
+    log.error('group_push_failed', { couple: couple.id, message: (e as Error).message })
+    return ' · แต่แจ้งในกลุ่มไม่สำเร็จ บอกอีกฝ่ายเองนะ'
+  }
+}
 
 export function loanView(ctx: Ctx, l: Loan) {
   return loanJson(l, ctx.repo.loanPayments(l.id, ['active', 'pending']), loanToday(ctx))
@@ -38,7 +50,7 @@ export async function createLoan(ctx: Ctx, who: Who, n: NewLoan): Promise<LoanRe
     if (n.priorCount > 0) repo.addLoanPayment({ loanId: l.id, amount: n.priorCount * n.installment, paidAt: dueIso(n.firstDue, n.priorCount), source: 'prior', createdBy: who.member.id, createdAt: nowIso(ctx) })
     return l
   })
-  await ctx.line.push(who.couple.line_group_id, [loanCreatedCard(ctx, loan, who.members, n.priorCount)])
+  await tellGroup(ctx, who.couple, [loanCreatedCard(ctx, loan, who.members, n.priorCount)])
   return { ok: true, loan, text: 'สร้างแล้ว รออีกฝ่ายกดยืนยันในกลุ่ม' }
 }
 
@@ -109,7 +121,7 @@ export async function manualPayment(ctx: Ctx, who: Who, loanId: number, amount: 
   ctx.repo.addLoanPayment({ loanId: l.id, amount, paidAt, source: 'manual', createdBy: who.member.id, status: lender ? 'active' : 'pending', createdAt: nowIso(ctx) })
   if (!lender) {
     const link = appUrl(ctx.cfg.liffId, `/loans/${l.id}`)
-    await ctx.line.push(who.couple.line_group_id, [{ type: 'text', text: `มีค่าผ่อน ${bahtShort(amount)} (ไม่มีสลิป) รอ${nameOf(who.members, l.lender)}ยืนยันในแอป${link ? `\n${link}` : ''}` }])
+    await tellGroup(ctx, who.couple, [{ type: 'text', text: `มีค่าผ่อน ${bahtShort(amount)} (ไม่มีสลิป) รอ${nameOf(who.members, l.lender)}ยืนยันในแอป${link ? `\n${link}` : ''}` }])
   }
   return { ok: true, loan: ctx.repo.loan(l.id)!, text: lender ? 'บันทึกแล้ว' : 'บันทึกแล้ว รอผู้ให้ยืมยืนยัน' }
 }

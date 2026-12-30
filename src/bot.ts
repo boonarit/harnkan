@@ -2,7 +2,7 @@ import type { Ctx } from './app.ts'
 import type { Couple, Member } from './db/repo.ts'
 import { formatBaht } from './domain/money.js'
 import { validateName } from './domain/name.js'
-import { parseMessage } from './domain/parse.js'
+import { isDebtTalk, parseMessage } from './domain/parse.js'
 import { MODES, treatSplit } from './domain/split.js'
 import type { SplitMode } from './domain/split.js'
 import { appButton, appUrl, expenseCard, netText } from './line/flex.ts'
@@ -110,6 +110,10 @@ async function onText(ctx: Ctx, ev: LineEvent, who: Who) {
 
   if (await needPartner(ctx, ev, who)) return
   if (intent.kind === 'borrow') return void (ev.replyToken && (await ctx.line.reply(ev.replyToken, [borrowMessage(ctx, who, intent.amount, intent.note)])))
+  // เปิดบัญชียืมอยู่: "คืน 500" / "ให้ยืม 500" / "บี ยืม 500" ต้องไม่กลายเป็นค่าใช้จ่ายหารครึ่ง
+  if (repo.activeDebt(who.couple.id) && isDebtTalk(text, who.members.map((m) => m.display_name))) {
+    return replyText(ctx, ev, 'ยังไม่ได้ลงรายการนี้นะ\n• คืนเงินยืม: ส่งสลิปในกลุ่ม หรือไม่มีสลิปให้ลงในแอป แท็บผ่อน\n• ยืมเพิ่ม: พิมพ์ "ยืม 500 ค่ายา"')
+  }
   const treater = intent.treatName ? who.members.find((m) => m.display_name === intent.treatName) : undefined
   const { mode, treatedBy } = treater ? treatSplit(treater.id, who.member.id) : { mode: intent.mode ?? modeFor(intent.forName, who.member, who.members, who.couple.default_split), treatedBy: null }
   const e = repo.createExpense({

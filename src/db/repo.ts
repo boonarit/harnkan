@@ -2,7 +2,7 @@ import type { DatabaseSync, SQLInputValue } from 'node:sqlite'
 import { dailyNet } from '../domain/balance.js'
 import { payable } from '../domain/debt.js'
 import { effect, splitShares, treaterOf } from '../domain/split.js'
-import { addDays, businessDay } from '../domain/time.js'
+import { addDays, bangkokDate, businessDay } from '../domain/time.js'
 import type { SplitMode } from '../domain/split.js'
 import { log } from '../log.ts'
 
@@ -348,6 +348,11 @@ export class Repo {
   ignoredSlips(coupleId: number, sinceIso: string) {
     return this.all<Slip>('SELECT * FROM slips WHERE couple_id = ? AND ignored = 1 AND amount_satang IS NOT NULL AND created_at >= ? ORDER BY id DESC', coupleId, sinceIso)
   }
+  /** ค่าใช้จ่ายล่าสุดของสลิปที่ถูกย้ายออกไป (ใช้คืนค่าที่เคยแก้ไว้) */
+  movedExpense(slipId: number) {
+    const e = this.get<{ id: number }>("SELECT id FROM expenses WHERE slip_id = ? AND status = 'deleted' ORDER BY id DESC LIMIT 1", slipId)
+    return e && this.expense(e.id)
+  }
   /** รายการที่ยังนับอยู่ของสลิปนี้ (มีได้อย่างเดียว) */
   recordOfSlip(slipId: number) {
     const e = this.get<{ id: number }>("SELECT id FROM expenses WHERE slip_id = ? AND status = 'active' ORDER BY id DESC LIMIT 1", slipId)
@@ -594,7 +599,7 @@ export class Repo {
   addDebtEntry(p: { debtId: number; kind: DebtEntry['kind']; amount: number; note?: string | null; occurredAt: string; slipId?: number | null; status?: 'active' | 'pending'; createdBy: number; createdAt: string }): DebtEntry {
     return this.tx(() => {
       // คืนเท่ารายการที่ยืมพอดีรายการเดียว → จับคู่ให้ · หลายรายการ = คืนเป็นก้อนไว้ก่อน ให้คนเลือก
-      const same = p.kind === 'repay' ? payable(this.debtEntries(p.debtId), p.amount) : []
+      const same = p.kind === 'repay' ? payable(this.debtEntries(p.debtId), p.amount).filter((b) => bangkokDate(Date.parse(b.occurred_at)) <= bangkokDate(Date.parse(p.occurredAt))) : []
       const id = this.run('INSERT INTO debt_entries (pays_id, debt_id, kind, amount_satang, note, occurred_at, slip_id, status, created_by, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
         same.length === 1 ? same[0].id : null, p.debtId, p.kind, p.amount, p.note || null, p.occurredAt, p.slipId ?? null, p.status ?? 'active', p.createdBy, p.createdAt)
       if (p.slipId) this.run('UPDATE slips SET ignored = 0 WHERE id = ?', p.slipId)

@@ -8,7 +8,7 @@ import { addDays } from './domain/time.js'
 import type { Message } from './line/client.ts'
 import { appUrl } from './line/flex.ts'
 import type { LineEvent } from './line/router.ts'
-import { bahtShort, loanToday } from './loan.ts'
+import { bahtShort, loanToday, tellGroup } from './loan.ts'
 import { fixCard } from './slip/loanslip.ts'
 
 type Who = { couple: Couple; member: Member; members: Member[] }
@@ -54,9 +54,7 @@ export function entryCard(ctx: Ctx, members: Member[], e: DebtEntry, buttons: un
   return fixCard(e.kind === 'repay' ? '✓ คืนบัญชียืมสะสมแล้ว' : '✓ ลงบัญชียืมสะสมแล้ว', [entryText(e), `${nameOf(members, d.lender)} ให้ ${nameOf(members, d.borrower)} ยืม · ${balanceNow(ctx, d.id)}`], [...buttons, ...debtLink(ctx, d.id)])
 }
 
-async function notify(ctx: Ctx, who: Who, text: string) {
-  await ctx.line.push(who.couple.line_group_id, [{ type: 'text', text }])
-}
+const notify = (ctx: Ctx, who: Who, text: string) => tellGroup(ctx, who.couple, [{ type: 'text', text }])
 
 /** สร้าง draft ในแอป + push การ์ดให้อีกฝ่ายยืนยันยอดยกมา */
 export async function createDebt(ctx: Ctx, who: Who, n: { lender: number; opening: number; remindDay: number; target: number | null }): Promise<DebtResult> {
@@ -68,12 +66,12 @@ export async function createDebt(ctx: Ctx, who: Who, n: { lender: number; openin
     if (n.opening > 0) repo.addDebtEntry({ debtId: x.id, kind: 'opening', amount: n.opening, occurredAt: at, createdBy: who.member.id, createdAt: at })
     return x
   })
-  await ctx.line.push(who.couple.line_group_id, [fixCard('เปิดบัญชียืมสะสม', [
+  const failed = await tellGroup(ctx, who.couple, [fixCard('เปิดบัญชียืมสะสม', [
     `${nameOf(who.members, d.lender)} ให้ ${nameOf(who.members, d.borrower)} ยืม`, `ยอดยกมา ${bahtShort(n.opening)}`,
     `สรุปทุกวันที่ ${d.remind_day}${d.target_satang ? ` · เป้าคืนเดือนละ ${bahtShort(d.target_satang)}` : ''}`,
     `รอ${other(who.members, d.created_by).display_name}กดยืนยันก่อนเริ่มใช้`,
   ], [pb('ยืนยัน', `debt:ok:${d.id}`, 'primary'), pb('ไม่ถูกต้อง', `debt:no:${d.id}`), ...debtLink(ctx, d.id)])])
-  return { ok: true, debt: d, text: 'สร้างแล้ว รออีกฝ่ายกดยืนยันในกลุ่ม' }
+  return { ok: true, debt: d, text: `สร้างแล้ว รออีกฝ่ายกดยืนยัน${failed ? `ในแอป${failed}` : 'ในกลุ่ม'}` }
 }
 
 function own(ctx: Ctx, who: Who, id: number) {
@@ -107,8 +105,8 @@ export async function endDebt(ctx: Ctx, who: Who, id: number, how: 'cancel' | 'c
   const left = debtBalance(ctx.repo.debtEntries(d.id))
   if (left !== 0 && who.member.id !== d.lender) return fail(403, 'ยังมียอดคงเหลือ ผู้ให้ยืมเท่านั้นที่ปิดบัญชีได้')
   const after = ctx.repo.updateDebt(d.id, { status: 'closed', closed_at: nowIso(ctx) }, who.member.id, 'close')
-  await notify(ctx, who, `${who.member.display_name}ปิดบัญชียืมสะสมแล้ว · ${balanceText(left)}${left > 0 ? ' (ยกหนี้)' : ''}`)
-  return { ok: true, debt: after, text: 'ปิดบัญชีแล้ว' }
+  const failed = await notify(ctx, who, `${who.member.display_name}ปิดบัญชียืมสะสมแล้ว · ${balanceText(left)}${left > 0 ? ' (ยกหนี้)' : ''}`)
+  return { ok: true, debt: after, text: `ปิดบัญชีแล้ว${failed}` }
 }
 
 /** ตั้งวันสรุป / เป้า / เปิด-ปิดการ์ด · ทั้งสองฝ่ายตั้งได้ แจ้งกลุ่มทุกครั้ง */
@@ -125,9 +123,10 @@ export async function setDebt(ctx: Ctx, who: Who, id: number, p: { remind?: bool
     const y = addDays(loanToday(ctx), -1)
     patch.last_remind = (d.last_remind ?? '') > y ? d.last_remind : y
   }
+  if (!Object.keys(patch).length) return fail(400, 'ไม่มีอะไรให้ตั้งค่า')
   const after = ctx.repo.updateDebt(d.id, patch, who.member.id, 'settings')
-  await notify(ctx, who, `${who.member.display_name}ตั้งค่าบัญชียืม: ${after.remind ? `สรุปทุกวันที่ ${after.remind_day}` : 'ปิดการ์ดสรุปรายเดือน'} · ${after.target_satang ? `เป้าคืนเดือนละ ${bahtShort(after.target_satang)}` : 'ไม่ตั้งเป้า'}`)
-  return { ok: true, debt: after, text: 'บันทึกแล้ว' }
+  const failed = await notify(ctx, who, `${who.member.display_name}ตั้งค่าบัญชียืม: ${after.remind ? `สรุปทุกวันที่ ${after.remind_day}` : 'ปิดการ์ดสรุปรายเดือน'} · ${after.target_satang ? `เป้าคืนเดือนละ ${bahtShort(after.target_satang)}` : 'ไม่ตั้งเป้า'}`)
+  return { ok: true, debt: after, text: `บันทึกแล้ว${failed}` }
 }
 
 /** ลงรายการจากแอป (แจ้งกลุ่ม) · คืนที่ผู้ยืมบันทึกเอง = รอผู้ให้ยืมยืนยัน */
@@ -135,14 +134,16 @@ export async function addEntry(ctx: Ctx, who: Who, id: number, n: { kind: 'borro
   const d = own(ctx, who, id)
   if (!d) return fail(404, NOT_FOUND)
   if (d.status !== 'active') return fail(409, NOT_ACTIVE)
-  if (n.kind === 'repay' && n.amount > debtBalance(ctx.repo.debtEntries(d.id))) return fail(409, 'ยอดคืนมากกว่ายอดคงเหลือ')
+  const rows = ctx.repo.debtEntries(d.id)
+  const waiting = rows.reduce((s, e) => s + (e.status === 'pending' ? e.amount_satang : 0), 0) // คืนที่รอยืนยัน กินยอดไว้แล้ว
+  if (n.kind === 'repay' && n.amount > debtBalance(rows) - waiting) return fail(409, `ยอดคืนมากกว่ายอดคงเหลือ${waiting ? ` (มีที่รอยืนยันอยู่ ${bahtShort(waiting)})` : ''}`)
   const wait = n.kind === 'repay' && who.member.id !== d.lender
   const e = ctx.repo.addDebtEntry({ debtId: d.id, ...n, status: wait ? 'pending' : 'active', createdBy: who.member.id, createdAt: nowIso(ctx) })
   const msg = wait
     ? fixCard('คืนเงินยืม (ไม่มีสลิป)', [entryText(e), ...(e.pays_id ? [`ตรงกับ "${itemLabel(ctx.repo.debtEntry(e.pays_id)!)}"`] : []), `รอ${nameOf(who.members, d.lender)}ยืนยันว่าได้รับแล้ว`], [pb('ได้รับแล้ว', `debt:pay:${e.id}`, 'primary'), pb('ไม่ใช่ ลบรายการนี้', `debt:del:${e.id}`), ...debtLink(ctx, d.id)], '#B5651D')
     : entryCard(ctx, who.members, e)
-  await ctx.line.push(who.couple.line_group_id, [msg])
-  return { ok: true, debt: d, text: wait ? 'บันทึกแล้ว รอผู้ให้ยืมยืนยัน' : 'บันทึกแล้ว' }
+  const failed = await tellGroup(ctx, who.couple, [msg])
+  return { ok: true, debt: d, text: `${wait ? 'บันทึกแล้ว รอผู้ให้ยืมยืนยัน' : 'บันทึกแล้ว'}${failed}` }
 }
 
 /** ยืนยันรับเงินคืน (ผู้ให้ยืม) หรือลบรายการ (ทั้งสองฝ่าย · ยังเห็นแบบขีดฆ่า) */
@@ -156,6 +157,8 @@ export function changeEntry(ctx: Ctx, who: Who, entryId: number, how: 'pay' | 'd
   if (e.status === 'deleted') return how === 'del' ? { ok: true, debt: d, text: 'ลบไปแล้ว' } : fail(409, 'รายการนี้ถูกลบไปแล้ว')
   if (how === 'pay') {
     if (who.member.id !== d.lender) return fail(403, 'ผู้ให้ยืมเท่านั้นที่ยืนยันได้')
+    if (e.kind !== 'repay') return fail(409, 'รายการนี้ไม่ใช่การคืนเงิน')
+    if (e.status === 'pending' && e.amount_satang > debtBalance(repo.debtEntries(d.id))) return fail(409, `ยอดนี้มากกว่ายอดคงเหลือแล้ว (${balanceNow(ctx, d.id)}) อาจลงซ้ำกับสลิป · ถ้าซ้ำให้ลบรายการนี้`)
     if (e.status === 'pending') repo.confirmDebtEntry(e.id, who.member.id)
     return { ok: true, debt: d, text: `✓ รับคืน ${bahtShort(e.amount_satang)} แล้ว · ${balanceNow(ctx, d.id)}` }
   }

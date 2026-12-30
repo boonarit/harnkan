@@ -9,7 +9,7 @@ import { amount, bad, isInt, jsonBody, text, type Auth } from './routes.ts'
 
 const DATE = /^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/
 export function date(v: unknown, field: string) {
-  if (typeof v !== 'string' || !DATE.test(v) || Number.isNaN(Date.parse(v))) throw bad(`${field} ต้องเป็น YYYY-MM-DD`)
+  if (typeof v !== 'string' || !DATE.test(v) || Number.isNaN(Date.parse(v)) || new Date(v).toISOString().slice(0, 10) !== v) throw bad(`${field} ต้องเป็น YYYY-MM-DD`)
   return v
 }
 

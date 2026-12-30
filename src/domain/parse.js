@@ -45,6 +45,14 @@ function notMoney(merchant) {
 const AMOUNT_AT_END = new RegExp(`^(?:(.*?)\\s+)?([${PREFIX_SYM}]?\\d[\\d,]*(?:\\.\\d{1,2})?)\\s*(?:(?:${SUFFIX_ALT})\\.?)?\\s*(${MODE_ALT})?$`)
 const AMOUNT_FIRST = new RegExp(`^([${PREFIX_SYM}]?\\d[\\d,]*(?:\\.\\d{1,2})?)\\s*(?:(?:${SUFFIX_ALT})\\.?(?=\\s|$))?(?:\\s+(.+))?$`)
 const BORROW = /^(?:ขอ)?ยืม(?:เงิน|ตังค์|ตัง)?(?:หน่อย)?/
+const DEBT_TALK = /^(?:คืน(?:เงิน|ตังค์|ตัง)?(?:ยืม)?|ให้ยืม(?:เงิน|ตังค์|ตัง)?)(?=[\s\d]|$)/
+/** พูดถึงการคืน/ให้ยืม แต่ไม่ใช่คำสั่ง "ยืม" · "คืนนี้", "ห้องพัก 2 คืน" ไม่ใช่ @param {string} text @param {string[]} names */
+export function isDebtTalk(text, names) {
+  const t = text.trim()
+  if (DEBT_TALK.test(t)) return true
+  const n = names.find((x) => x && t.startsWith(x))
+  return !!n && /^(?:ให้|ขอ)?(?:ยืม|คืน)(?:เงิน|ตังค์|ตัง)?(?=[\s\d]|$)/.test(t.slice(n.length).trim())
+}
 const MODE_PREFIX = new RegExp(`^(${MODE_ALT})\\s+`)
 
 /**

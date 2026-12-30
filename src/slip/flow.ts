@@ -181,11 +181,11 @@ function settlementReply(ctx: Ctx, who: Who, slipId: number, text: string): Mess
   return [{ type: 'text', text, quickReply: { items: [btn('ไม่ใช่เคลียร์ยอด', `fix:${slipId}:notsettle`)] } }]
 }
 
-function createSlipExpense(ctx: Ctx, who: Who, slip: Slip, paidBy: number, amount: number, merchant: string, category: string | null, mode: SplitMode, actor: number) {
+function createSlipExpense(ctx: Ctx, who: Who, slip: Slip, paidBy: number, amount: number, merchant: string, category: string | null, mode: SplitMode, actor: number, was?: Expense) {
   const now = new Date(ctx.now()).toISOString()
   const e = ctx.repo.createExpense({
     coupleId: who.couple.id, paidBy, amount, merchant: merchant.slice(0, 60), category, occurredAt: now, day: ctx.repo.dayOf(who.couple, ctx.now()),
-    mode, source: 'slip', slipId: slip.id, createdBy: actor, createdAt: now,
+    mode, ratio: was?.ratio, treatedBy: was?.treated_by, source: 'slip', slipId: slip.id, createdBy: actor, createdAt: now,
   })
   ctx.repo.updateSlip(slip.id, { kind: 'expense' })
   return e
@@ -273,7 +273,7 @@ export function fixSlip(ctx: Ctx, who: Who, slip: Slip, op: FixOp, actor: number
   if (op === 'change') {
     const now = de ? 'debt' : lp ? 'loan' : rec ? (rec.entity === 'settlement' ? 'settle' : 'count') : undefined
     const label = { debt: de && DEBT_LABEL[de.kind as 'repay' | 'borrow'], loan: lp && `ผ่อน "${repo.loan(lp.loan_id)!.title}"`, settle: 'เคลียร์ยอดหารกัน', count: 'ค่าใช้จ่ายหารกัน' }
-    return [choiceCard(ctx, who, slip, `${formatBaht(amount)} ตอนนี้${now ? `นับเป็น ${label[now]}` : 'ยังไม่นับ'}`, ['ถูกแล้วไม่ต้องกดอะไร · ยอดไม่เปลี่ยนจนกว่าจะเลือกใหม่'], targets(ctx, who, slip, c),
+    return [choiceCard(ctx, who, slip, `${formatBaht(de?.amount_satang ?? (rec?.entity === 'expense' ? rec.row.amount_satang : amount))} ตอนนี้${now ? `นับเป็น ${label[now]}` : 'ยังไม่นับ'}`, ['ถูกแล้วไม่ต้องกดอะไร · ยอดไม่เปลี่ยนจนกว่าจะเลือกใหม่'], targets(ctx, who, slip, c),
       [...(now === 'count' ? [] : [pb('หารกัน (ค่าใช้จ่าย)', `fix:${slip.id}:count`)]), pb('ไม่นับสลิปนี้', `fix:${slip.id}:ignore`)], now)]
   }
   if (op === 'debt') {
@@ -347,18 +347,20 @@ export function fixSlip(ctx: Ctx, who: Who, slip: Slip, op: FixOp, actor: number
     const e = rec.row.split_mode === mode && !(mode === 'theirs' && rec.row.treated_by) ? rec.row : repo.updateExpense(rec.row.id, { mode }, actor, day)
     return slipExpenseReply(ctx, who, e, slip.rule, '✓ เปลี่ยนการหารแล้ว')
   }
-  let paidBy = poster.id
+  // ย้ายกลับจากบัญชียืม → ใช้ค่าที่เคยแก้ไว้ (ยอด คนจ่าย ชื่อ การหาร) ไม่อ่านจากสลิปใหม่
+  const was = de && repo.movedExpense(slip.id)
+  let paidBy = was?.paid_by ?? poster.id
   if (rec?.entity === 'settlement') {
     paidBy = rec.row.from_member
     repo.deleteSettlement(rec.row.id, actor, day)
-  } else if (c?.kind === 'settlement') paidBy = c.from.id
+  } else if (!was && c?.kind === 'settlement') paidBy = c.from.id
   // สลิปที่ระบบเคยจัดเป็นเติมเงิน แล้วคนกดนับ → ไม่ใช้ป้าย "เติมเงิน/โอนเข้าบัญชีตัวเอง" เป็นชื่อรายการ
-  const merchant = c?.kind === 'expense' ? c.merchant : c?.kind === 'settlement' ? PERSON_MERCHANT : ai?.merchant || 'สลิป'
-  const category = c?.kind === 'expense' ? c.category : null
+  const merchant = was ? was.merchant : c?.kind === 'expense' ? c.merchant : c?.kind === 'settlement' ? PERSON_MERCHANT : ai?.merchant || 'สลิป'
+  const category = was ? was.category : c?.kind === 'expense' ? c.category : null
   dropLoan()
   unask()
   repo.updateSlip(slip.id, { status: 'done', ignored: 0 })
-  const e = createSlipExpense(ctx, who, slip, paidBy, amount, merchant, category, mode, actor)
+  const e = createSlipExpense(ctx, who, slip, paidBy, was?.amount_satang ?? amount, merchant, category, op === 'count' && was ? was.split_mode : mode, actor, op === 'count' ? was : undefined)
   return slipExpenseReply(ctx, who, e, c && 'rule' in c ? c.rule : slip.rule, '✓ นับเป็นค่าใช้จ่ายแล้ว')
 }
 

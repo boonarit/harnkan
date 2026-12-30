@@ -6,7 +6,7 @@ import { debtBalance } from '../domain/debt.js'
 import type { Message } from '../line/client.ts'
 import { recordSettlement } from '../settle.ts'
 import type { Classified } from './classify.ts'
-import { askCard, changeButton, owedSplit, settleCard, slipPaidAt } from './loanslip.ts'
+import { askCard, changeButton, settleCard, slipPaidAt, splitDues } from './loanslip.ts'
 import type { SettleFix } from './loanslip.ts'
 import type { SlipAi } from './vision.ts'
 
@@ -27,7 +27,7 @@ export function recordDebtSlip(ctx: Ctx, who: Who, slip: Slip, d: { debt: Debt; 
 
 /** ตรงยอดหารกัน = เคลียร์ยอด · คืนเกินยอดคงเหลือ = ถาม · นอกนั้นลงบัญชียืมทันที */
 export function debtSlipReply(ctx: Ctx, who: Who, slip: Slip, d: { debt: Debt; kind: 'repay' | 'borrow' }, c: Extract<Classified, { kind: 'settlement' }>, amount: number, ai: SlipAi | null, actor: number, fixes: SettleFix[]): Message[] {
-  if (amount === owedSplit(ctx, who.couple, c.from)) return [settleCard(recordSettlement(ctx, who.couple, c.from, c.to, amount, slip.id, actor), slip.id, fixes)]
+  if (splitDues(ctx, who.couple, c.from).includes(amount)) return [settleCard(recordSettlement(ctx, who.couple, c.from, c.to, amount, slip.id, actor), slip.id, fixes)]
   if (d.kind === 'repay' && amount > debtBalance(ctx.repo.debtEntries(d.debt.id))) return [askCard(ctx, who, slip, amount, { from: c.from, d })]
   return [recordDebtSlip(ctx, who, slip, d, amount, ai, actor)]
 }
