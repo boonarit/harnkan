@@ -220,7 +220,7 @@ export function finalizeSlip(ctx: Ctx, who: Who, slip: Slip, amount: number): Me
   return [card, ...dupNote(ctx, who.couple, e), ...rest]
 }
 
-export type FixOp = 'today' | 'ignore' | 'count' | 'notsettle' | 'settle' | 'half' | 'mine' | 'theirs' | 'loan' | 'unloan' | 'split' | 'debt'
+export type FixOp = 'today' | 'ignore' | 'count' | 'notsettle' | 'settle' | 'half' | 'mine' | 'theirs' | 'loan' | 'unloan' | 'split' | 'debt' | 'change'
 
 /**
  * แก้สลิปแตะเดียว (ปุ่มในแชท และ "นับ" จากแอป) · สลิปมี expense หรือ settlement อย่างมากหนึ่งอย่าง
@@ -270,6 +270,12 @@ export function fixSlip(ctx: Ctx, who: Who, slip: Slip, op: FixOp, actor: number
   }
   if (stalePending && op !== 'ignore') return text('ตอบก่อนว่าจะนับสลิปนี้ไหม')
 
+  if (op === 'change') {
+    const now = de ? 'debt' : lp ? 'loan' : rec ? (rec.entity === 'settlement' ? 'settle' : 'count') : undefined
+    const label = { debt: de && DEBT_LABEL[de.kind as 'repay' | 'borrow'], loan: lp && `ผ่อน "${repo.loan(lp.loan_id)!.title}"`, settle: 'เคลียร์ยอดหารกัน', count: 'ค่าใช้จ่ายหารกัน' }
+    return [choiceCard(ctx, who, slip, `${formatBaht(amount)} ตอนนี้${now ? `นับเป็น ${label[now]}` : 'ยังไม่นับ'}`, ['ถูกแล้วไม่ต้องกดอะไร · ยอดไม่เปลี่ยนจนกว่าจะเลือกใหม่'], targets(ctx, who, slip, c),
+      [...(now === 'count' ? [] : [pb('หารกัน (ค่าใช้จ่าย)', `fix:${slip.id}:count`)]), pb('ไม่นับสลิปนี้', `fix:${slip.id}:ignore`)], now)]
+  }
   if (op === 'debt') {
     const d = repo.activeDebt(who.couple.id)
     if (!d) return text('ยังไม่ได้เปิดบัญชียืมสะสม')
@@ -358,7 +364,7 @@ export function fixSlip(ctx: Ctx, who: Who, slip: Slip, op: FixOp, actor: number
 
 /** postback slip:<id>:ok|edit และ fix:<id>:<op> · คืน true ถ้าจัดการแล้ว */
 export async function onSlipPostback(ctx: Ctx, ev: LineEvent, who: Who, data: string) {
-  const f = data.match(/^fix:(\d+):(today|ignore|count|notsettle|settle|half|mine|theirs|loan|unloan|split|debt)$/)
+  const f = data.match(/^fix:(\d+):(today|ignore|count|notsettle|settle|half|mine|theirs|loan|unloan|split|debt|change)$/)
   if (f) {
     const slip = ctx.repo.slip(Number(f[1]))
     if (!slip || slip.couple_id !== who.couple.id) return true

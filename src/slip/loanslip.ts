@@ -49,6 +49,9 @@ const uri = (label: string, link: string | null) => (link ? [{ type: 'button', s
 export const loanLabel = (l: Loan) => clip(`ผ่อน: ${l.title}`, 20, '…')
 export const DEBT_LABEL = { repay: 'คืนบัญชียืมสะสม', borrow: 'ลงบัญชียืมสะสม' }
 
+/** ปุ่มเดียวบนการ์ดที่ลงแล้ว: เปิดตัวเลือก ยอดไม่เปลี่ยนจนกว่าจะเลือก */
+export const changeButton = (slipId: number) => pb('ลงผิด? แก้ไข', `fix:${slipId}:change`)
+
 /** การ์ดข้อความ + ปุ่มแก้ (Flex) */
 export function fixCard(title: string, lines: string[], buttons: unknown[], color = '#2E7D4F'): Message {
   return {
@@ -88,14 +91,13 @@ export function loanPaidCard(ctx: Ctx, slipId: number, pay: LoanPayment, extra: 
   return fixCard(`✓ รับค่าผ่อนงวด ${it.n} แล้ว`, lines, [
     ...uri('ดูสลิป', appUrl(ctx.cfg.liffId, `/loans/${v.id}/${it.n}`)),
     ...uri('ตารางผ่อน', appUrl(ctx.cfg.liffId, `/loans/${v.id}`)),
-    split ? pb('แยกผิด แก้', `fix:${slipId}:split`) : pb('ไม่ใช่ เป็นเคลียร์ยอด', `fix:${slipId}:unloan`),
-    pb('ไม่นับ', `fix:${slipId}:ignore`),
+    ...(split ? [pb('แยกผิด แก้', `fix:${slipId}:split`), pb('ไม่นับ', `fix:${slipId}:ignore`)] : [changeButton(slipId)]),
   ])
 }
 
-/** การ์ดเลือกว่าสลิปนี้นับเป็นอะไร: บอกยอดค้างของแต่ละอย่าง + ปุ่ม · l/d = หนี้ที่ทิศการโอนตรงกัน · from = ผู้โอน (ไม่มี = สลิปร้าน) */
+/** การ์ดเลือกว่าสลิปนี้นับเป็นอะไร: บอกยอดค้างของแต่ละอย่าง + ปุ่ม · l/d = หนี้ที่ทิศการโอนตรงกัน · from = ผู้โอน (ไม่มี = สลิปร้าน) · now = ที่นับอยู่ตอนนี้ (ไม่ต้องมีปุ่ม) */
 export type Targets = { from?: Member; l?: Loan; d?: { debt: Debt; kind: 'repay' | 'borrow' } }
-export function choiceCard(ctx: Ctx, who: Who, slip: Slip, title: string, note: string[], { from, l, d }: Targets, more: unknown[]): Message {
+export function choiceCard(ctx: Ctx, who: Who, slip: Slip, title: string, note: string[], { from, l, d }: Targets, more: unknown[], now?: 'settle' | 'loan' | 'debt' | 'count'): Message {
   const owed = from ? owedSplit(ctx, who.couple, from) : 0
   const next = l && loanState(l, ctx.repo.loanPayments(l.id), loanToday(ctx)).next
   return fixCard(title, [
@@ -104,9 +106,9 @@ export function choiceCard(ctx: Ctx, who: Who, slip: Slip, title: string, note: 
     ...(d ? [`บัญชียืมสะสม: คงเหลือ ${bahtShort(Math.max(0, debtBalance(ctx.repo.debtEntries(d.debt.id))))}`] : []),
     ...note,
   ], [
-    ...(from ? [pb('เคลียร์ยอดหารกัน', `fix:${slip.id}:settle`)] : []),
-    ...(l ? [pb(loanLabel(l), `fix:${slip.id}:loan`)] : []),
-    ...(d ? [pb(DEBT_LABEL[d.kind], `fix:${slip.id}:debt`)] : []),
+    ...(from && now !== 'settle' ? [pb('เคลียร์ยอดหารกัน', `fix:${slip.id}:settle`)] : []),
+    ...(l && now !== 'loan' ? [pb(loanLabel(l), `fix:${slip.id}:loan`)] : []),
+    ...(d && now !== 'debt' ? [pb(DEBT_LABEL[d.kind], `fix:${slip.id}:debt`)] : []),
     ...more,
   ], '#B5651D')
 }

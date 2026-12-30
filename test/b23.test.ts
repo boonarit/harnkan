@@ -81,8 +81,7 @@ test('ข้อ 2: ค่างวดเต็ม → ค่าผ่อน (ย
   assert.match(txt(out), /✓ รับค่าผ่อนงวด 1 แล้ว/)
   assert.match(txt(out), /จ่ายแล้ว 1\/6 งวด/)
   assert.match(txt(out), /คงเหลือ ฿10,500/)
-  assert.ok(tapData(out, 'ไม่ใช่ เป็นเคลียร์ยอด'))
-  assert.ok(tapData(out, 'ไม่นับ'))
+  assert.ok(tapData(out, 'ลงผิด? แก้ไข'))
   assert.equal(out.flatMap((o) => o.messages).some((m: any) => m.quickReply), false, 'ไม่ใช้ quick reply')
 
   // ยอดหารกันที่ค้าง = 2,100 พอดี → เคลียร์ยอดชนะ
@@ -175,7 +174,7 @@ test('ย้ายไปมา (ปุ่มแชท + API แอป): ยอ�
   await t.say(A_ID, 'กาแฟ 90')
   const out = await t.slip(B_ID, { amount: 2100, ...B_TO_A })
   const sid = t.lastSlip().id
-  await t.tap(B_ID, tapData(out, 'ไม่ใช่ เป็นเคลียร์ยอด'))
+  await t.tap(B_ID, tapData(await t.tap(B_ID, tapData(out, 'ลงผิด? แก้ไข')), 'เคลียร์ยอดหารกัน'))
   assert.equal(t.pays().length, 0)
   assert.equal(t.net(), 4500 - 210000)
   const srv = await listen(makeServer(t.ctx))

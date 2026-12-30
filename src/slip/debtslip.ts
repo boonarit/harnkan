@@ -6,7 +6,7 @@ import { debtBalance } from '../domain/debt.js'
 import type { Message } from '../line/client.ts'
 import { recordSettlement } from '../settle.ts'
 import type { Classified } from './classify.ts'
-import { askCard, owedSplit, pb, settleCard, slipPaidAt } from './loanslip.ts'
+import { askCard, changeButton, owedSplit, settleCard, slipPaidAt } from './loanslip.ts'
 import type { SettleFix } from './loanslip.ts'
 import type { SlipAi } from './vision.ts'
 
@@ -22,7 +22,7 @@ export function debtFor(ctx: Ctx, coupleId: number, c: Classified | null): { deb
 /** ลงบัญชีจากสลิป + การ์ดพร้อมปุ่มแก้ · shop = สลิปร้านที่ผู้ให้ยืมจ่าย */
 export function recordDebtSlip(ctx: Ctx, who: Who, slip: Slip, d: { debt: Debt; kind: 'repay' | 'borrow' }, amount: number, ai: SlipAi | null, actor: number, shop: string | null = null): Message {
   const e = ctx.repo.addDebtEntry({ debtId: d.debt.id, kind: d.kind, amount, note: shop, occurredAt: slipPaidAt(ctx, ai), slipId: slip.id, createdBy: actor, createdAt: new Date(ctx.now()).toISOString() })
-  return entryCard(ctx, who.members, e, [shop === null ? pb('ไม่ใช่ เป็นเคลียร์ยอด', `fix:${slip.id}:settle`) : pb('ไม่ใช่ หารตามปกติ', `fix:${slip.id}:count`), pb('ไม่นับ', `fix:${slip.id}:ignore`)])
+  return entryCard(ctx, who.members, e, [changeButton(slip.id)])
 }
 
 /** ตรงยอดหารกัน = เคลียร์ยอด · คืนเกินยอดคงเหลือ = ถาม · นอกนั้นลงบัญชียืมทันที */
